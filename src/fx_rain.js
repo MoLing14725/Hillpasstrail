@@ -22,6 +22,7 @@
     [new Float32Array([0.66, 0.32, 0.12]), new Float32Array([0.82, 0.52, 0.16])],
     [new Float32Array([0.98, 0.72, 0.82]), new Float32Array([0.94, 0.56, 0.70])],
   ];
+  const SPLASH_WHEELS = [0, 3, 2, 3, 1, 2, 3, 2];
   const FALLBACK_FWD = new Float32Array([0, 0, 1]);
 
   PV.RainFX = class RainFX {
@@ -36,6 +37,8 @@
       this.rippleParts = makePool(MAX_RIPPLE, 0.52, 0.36);
       this.mudParts    = makePool(MAX_MUD,    0.30, 0.15);
       this.sCur = 0; this.mCur = 0; this.rCur = 0; this.dCur = 0;
+      this._wheelPos = [0, 0, 0];
+      this._emission = { splash: 0, mist: 0, ripple: 0, mud: 0 };
       this.splashDropEnergy = 0.0;
 
       const quad = {
@@ -269,6 +272,7 @@
     }
 
     clear() {
+      for (const key in this._emission) this._emission[key] = 0;
       for (const pool of [this.splashParts, this.mistParts, this.rippleParts, this.mudParts]) {
         for (const p of pool) p.alive = false;
       }
@@ -297,7 +301,7 @@
     _spawnSplash(car, wheelIdx, puddleBoost) {
       const p = this.splashParts[this.sCur];
       this.sCur = (this.sCur + 1) % MAX_SPLASH;
-      const wp = car.getWheelWorldPos(wheelIdx);
+      const wp = car.getWheelWorldPos(wheelIdx, this._wheelPos);
       const side = (wheelIdx % 2 === 0) ? 1 : -1;
       const isRear = wheelIdx >= 2;
       const spdFac = Math.min(1.20, car.speed / 34.0);
@@ -308,12 +312,13 @@
       p.life = 0.085 + Math.random() * 0.055;
       p.size = (puddleBoost ? 0.20 : 0.14) * (isRear ? 1.15 : 0.80) * (0.72 + 0.42 * depthFac) + Math.random() * 0.06 + driftFac * 0.05;
       p.rot = (Math.random() - 0.5) * 2.6;
-      p.x = wp[0] - car.fwd[0] * 0.14 + car.right[0] * side * 0.14 + (Math.random() - 0.5) * 0.10;
+      const travel = car.reversing ? -1 : 1;
+      p.x = wp[0] - car.fwd[0] * travel * 0.14 + car.right[0] * side * 0.14 + (Math.random() - 0.5) * 0.10;
       p.y = wp[1] + 0.02 + Math.random() * 0.05;
-      p.z = wp[2] - car.fwd[2] * 0.14 + car.right[2] * side * 0.14 + (Math.random() - 0.5) * 0.10;
+      p.z = wp[2] - car.fwd[2] * travel * 0.14 + car.right[2] * side * 0.14 + (Math.random() - 0.5) * 0.10;
 
       // Inherit 78% car forward momentum so fine rooster-tail spray clings cleanly behind spinning tires (matches demo!)
-      const carryFwd = car.speed * 0.78 - (isRear ? 3.8 : 2.6) - Math.random() * 1.4;
+      const carryFwd = travel * (car.speed * 0.78 - (isRear ? 3.8 : 2.6) - Math.random() * 1.4);
       const outSpd = side * ((isRear ? 1.85 : 1.25) * (0.65 + 0.45 * spdFac) + driftFac * 1.85 + (puddleBoost ? 0.75 : 0.15) + Math.random() * 0.75);
       const upSpd = ((puddleBoost ? 1.35 : 0.88) * (isRear ? 1.08 : 0.75) + driftFac * 0.35 + Math.random() * 0.42) * (0.55 + 0.45 * depthFac);
       p.vx = car.fwd[0] * carryFwd + car.right[0] * outSpd;
@@ -324,7 +329,7 @@
     _spawnMist(car, wheelIdx, puddleBoost) {
       const p = this.mistParts[this.mCur];
       this.mCur = (this.mCur + 1) % MAX_MIST;
-      const wp = car.getWheelWorldPos(wheelIdx);
+      const wp = car.getWheelWorldPos(wheelIdx, this._wheelPos);
       const side = (wheelIdx % 2 === 0) ? 1 : -1;
       const depthFac = Math.max(0.30, car.puddleIntensity || 0.45);
       const driftFac = Math.min(1.0, Math.abs(car.driftAngle) * 1.9);
@@ -333,11 +338,12 @@
       p.life = 0.11 + Math.random() * 0.07;
       p.size = ((puddleBoost ? 0.28 : 0.20) + driftFac * 0.10 + Math.random() * 0.08) * (0.72 + 0.38 * depthFac);
       p.rot = (Math.random() - 0.5) * 1.4;
-      p.x = wp[0] - car.fwd[0] * 0.22 + car.right[0] * side * 0.18 + (Math.random() - 0.5) * 0.10;
+      const travel = car.reversing ? -1 : 1;
+      p.x = wp[0] - car.fwd[0] * travel * 0.22 + car.right[0] * side * 0.18 + (Math.random() - 0.5) * 0.10;
       p.y = wp[1] + 0.06 + Math.random() * 0.06;
-      p.z = wp[2] - car.fwd[2] * 0.22 + car.right[2] * side * 0.18 + (Math.random() - 0.5) * 0.10;
+      p.z = wp[2] - car.fwd[2] * travel * 0.22 + car.right[2] * side * 0.18 + (Math.random() - 0.5) * 0.10;
 
-      const carryFwd = car.speed * 0.72 - 3.2 - Math.random() * 1.2;
+      const carryFwd = travel * (car.speed * 0.72 - 3.2 - Math.random() * 1.2);
       const outSpd = side * (1.45 + driftFac * 1.55 + Math.random() * 0.65);
       p.vx = car.fwd[0] * carryFwd + car.right[0] * outSpd;
       p.vy = 0.42 + driftFac * 0.22 + Math.random() * 0.24;
@@ -347,19 +353,19 @@
     _spawnRipple(car, wheelIdx) {
       const p = this.rippleParts[this.rCur];
       this.rCur = (this.rCur + 1) % MAX_RIPPLE;
-      const wp = car.getWheelWorldPos(wheelIdx);
+      const wp = car.getWheelWorldPos(wheelIdx, this._wheelPos);
       p.alive = true; p.age = 0;
       p.life = 0.42 + Math.random() * 0.16;
       p.size = 0.32 + Math.random() * 0.18;
       p.rot = 0;
-      p.x = wp[0]; p.y = car.pos[1] + 0.03; p.z = wp[2];
+      p.x = wp[0]; p.y = car.altitude + 0.03; p.z = wp[2];
       p.vx = 0; p.vy = 0; p.vz = 0;
     }
 
     _spawnMud(car, wheelIdx) {
       const p = this.mudParts[this.dCur];
       this.dCur = (this.dCur + 1) % MAX_MUD;
-      const wp = car.getWheelWorldPos(wheelIdx);
+      const wp = car.getWheelWorldPos(wheelIdx, this._wheelPos);
       const side = (wheelIdx % 2 === 0) ? 1 : -1;
       p.alive = true; p.age = 0;
       p.life = 0.32 + Math.random() * 0.18;
@@ -369,11 +375,19 @@
       p.y = wp[1] + 0.07;
       p.z = wp[2] + car.right[2] * side * 0.14 + (Math.random() - 0.5) * 0.18;
 
-      const backSpd = 3.8 + car.speed * 0.20 + Math.random() * 2.0;
+      const backSpd = (car.reversing ? -1 : 1) * (3.8 + car.speed * 0.20 + Math.random() * 2.0);
       const outSpd = side * (1.45 + Math.abs(car.driftAngle) * 3.2 + Math.random() * 1.1);
       p.vx = -car.fwd[0] * backSpd + car.right[0] * outSpd;
       p.vy = 2.45 + Math.random() * 1.35;
       p.vz = -car.fwd[2] * backSpd + car.right[2] * outSpd;
+    }
+
+    // Preserve the authored 60 Hz spray density per second at any refresh rate.
+    _emitCount(key, rate, dt) {
+      const amount = this._emission[key] + rate * 60 * dt;
+      const count = Math.floor(amount + 1e-8);
+      this._emission[key] = amount - count;
+      return count;
     }
 
     update(dt, car, qualityScale) {
@@ -381,19 +395,27 @@
       const drifting = Math.abs(car.driftAngle) > 0.12;
       const qS = qualityScale || 1.0;
 
-      if (car.speed > 5.0) {
-        const depthMul = 0.45 + 0.75 * Math.min(1.0, car.puddleIntensity || 0.4);
+      if (car.speed > 5.0 && car.roadWetness > 0) {
+        const wet = car.roadWetness;
+        const depthMul = 0.45 + 0.75 * car.puddleIntensity;
         const sRate = Math.max(2, Math.round((((car.inPuddle ? 8 : 3) + (drifting ? 5 : 0)) * depthMul) * qS));
-        for (let i = 0; i < sRate; i++) this._spawnSplash(car, (i % 4 === 0) ? (i % 2) : (2 + (i % 2)), car.inPuddle || drifting);
+        const splashes = this._emitCount('splash', sRate * wet, cDt);
+        for (let i = 0; i < splashes; i++) {
+          const wheel = SPLASH_WHEELS[this.sCur % SPLASH_WHEELS.length];
+          this._spawnSplash(car, wheel, car.inPuddle || drifting);
+        }
         // Only emit translucent mist plumes when actually plowing through puddles or drifting (ZERO stray round white dots on normal damp road!)
         if (car.inPuddle || drifting) {
           const mCnt = Math.max(1, Math.round(((car.inPuddle ? 3 : 1) + (drifting ? 2 : 0)) * qS));
-          for (let i = 0; i < mCnt; i++) this._spawnMist(car, 2 + (i % 2), car.inPuddle || drifting);
-          this._spawnRipple(car, 2 + (this.rCur % 2));
+          const mists = this._emitCount('mist', mCnt * wet, cDt);
+          for (let i = 0; i < mists; i++) this._spawnMist(car, 2 + this.mCur % 2, true);
+          const ripples = this._emitCount('ripple', wet, cDt);
+          for (let i = 0; i < ripples; i++) this._spawnRipple(car, 2 + this.rCur % 2);
         }
         // Kick up dark wet mud chunks on mud ruts & drifts
         const mudRate = drifting ? 6 : ((!car.inPuddle && car.speed > 12.0) ? 3 : 2);
-        for (let i = 0; i < mudRate; i++) this._spawnMud(car, 2 + (i % 2));
+        const mud = this._emitCount('mud', mudRate * wet, cDt);
+        for (let i = 0; i < mud; i++) this._spawnMud(car, 2 + this.dCur % 2);
         if (car.inPuddle && car.speed > 24.0) {
           this.splashDropEnergy = Math.min(0.68, this.splashDropEnergy + cDt * 0.42);
         }
@@ -409,7 +431,7 @@
           p.vy -= grav * cDt;
           p.x += p.vx * cDt; p.y += p.vy * cDt; p.z += p.vz * cDt;
           if (maxH !== null && p.y > maxH) p.y = maxH;
-          if (p.y < car.pos[1] + 0.02) p.y = car.pos[1] + 0.02;
+          if (p.y < car.altitude + 0.02) p.y = car.altitude + 0.02;
           p.rot += 2.6 * cDt;
           const t = p.age / p.life;
           const o = active * 4;
@@ -424,7 +446,7 @@
         mesh.upload(active);
       };
 
-      const maxSprayY = car.pos[1] + 0.46;
+      const maxSprayY = car.altitude + 0.46;
       stepPool(this.splashParts, this.splashMesh, 13.5, 0.44, 1.22, maxSprayY + 0.14);
       stepPool(this.mistParts,   this.mistMesh,   3.0,  0.13, 1.25, maxSprayY + 0.20);
       stepPool(this.rippleParts, this.rippleMesh, 0.0,  0.14, 1.00, null);

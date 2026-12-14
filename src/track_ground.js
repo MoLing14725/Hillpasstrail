@@ -14,6 +14,30 @@
   const ACTIVE_SEGS = 6;          // 6 x 228m = 1368m active sightline (longer horizon, fewer draw calls!)
   const ROAD_HALF_W = 5.6;
 
+  // A constant-radius arc with equal linear curvature ramps at both ends.
+  // Its integrated heading reaches the requested angle even between mesh samples.
+  const TURN_RAMP = 0.16;
+  function bendProgress(t) {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    const e = TURN_RAMP;
+    if (t < e) return t * t / (2 * e * (1 - e));
+    if (t > 1 - e) return 1 - (1 - t) * (1 - t) / (2 * e * (1 - e));
+    return (t - e * 0.5) / (1 - e);
+  }
+
+  // One set of lamp positions for the mesh, vault, pavement and reflections.
+  const FIRST_LAMP = 4, LAMP_STRIDE = 3;
+  const TUNNEL_LIGHT_GLSL = `
+    float lampDistance(float localS) {
+      const float first = ${(FIRST_LAMP * DS).toFixed(7)};
+      const float spacing = ${(LAMP_STRIDE * DS).toFixed(7)};
+      const float lastIndex = ${Math.floor((SAMPLES_PER_SEG - 3 - FIRST_LAMP) / LAMP_STRIDE).toFixed(1)};
+      float nearest = clamp(floor((localS - first) / spacing + 0.5), 0.0, lastIndex);
+      return abs(localS - (first + nearest * spacing));
+    }
+  `;
+
   // Curated Combinatorial Vegetation Presets (rolled per segment with biome weights)
   const VEG_PRESETS = {
     dense_canopy:    { key: 'dense_canopy',    treeStep: 4.0, treeSkip: 0.03, shrubMul: 1.38, flowerMul: 1.08, rockMul: 0.95, birchBias: 0.0,  broadBias: 0.0,  larchBias: 0.0,  sakuraBoost: false },
@@ -127,6 +151,7 @@
       this.recentTypes = [];
       this.sinceSpecial = 0;
       this._frustum = new Float32Array(24); // 6 normalized frustum planes (zero per-frame alloc!)
+      this._span = { seg: null, a: null, b: null, t: 0 };
       this._initShaders();
       this.reset();
     }
@@ -183,14 +208,16 @@
         uniform sampler2D uRedClayNrm;
         uniform float uThemeId;
         uniform float uPrevThemeId;
+        uniform float uFord;
         uniform float uSegSStart;
         uniform vec2 uOriginOffset;
         ${PV.PBR_GLSL}
+        ${TUNNEL_LIGHT_GLSL}
         out vec4 fragColor;
 
         // Distance-Tiered 5x5 + 3x3 Expanding-Ring Ripple Normals (zero cell-border clipping, >60% ALU savings beyond 28m with zero visual loss!)
         vec3 rainRipples3Oct(vec2 wp, float t, float vDist) {
-          float wetAmp = smoothstep(0.16, 0.84, uWetness);
+          float wetAmp = smoothstep(0.02, 1.45, uRainLevel);
           if (wetAmp < 0.02) return vec3(0.0);
           vec2 totN = vec2(0.0);
           float ringSparkle = 0.0;
@@ -404,16 +431,16 @@
               vec3 entryMudCol = roadTex * vec3(0.52, 0.37, 0.24) * (0.72 + 0.45 * tMudNoise);
               asp = mix(asp, entryMudCol, clamp(tMudDrag * (0.78 + 0.22 * clamp(tTrack, 0.0, 1.0)), 0.0, 0.96));
               // Differentiated Tunnel Seepage & Wet Asphalt Puddles + Ceiling-Drip Ripples + Warm Lamp Mirror Reflections
-              float tWet = max(0.45, clamp(uWetness, 0.0, 1.0));
+              float tWet = uWetness * (1.0 - 0.8 * tInteriorFade);
               float dampF = pvFbm2(vec2(vUv.x * 4.4, vAttr.z * 0.12)) + clamp(tTrack, 0.0, 1.0) * 0.22 + (tWet - 0.52) * 0.16;
               float damp = smoothstep(0.30, 0.66, dampF) * tWet;
               float puddleT = max(smoothstep(0.44, 0.62, dampF) * smoothstep(0.22, 0.76, tWet), gutterWater * 0.94);
-              vec3 tRip = (puddleT > 0.05 && viewDist < 42.0) ? rainRipples3Oct(vWorldPos.xz * 0.82, uTime * 0.68, viewDist) * 0.42 : vec3(0.0);
+              vec3 tRip = (puddleT > 0.05 && viewDist < 42.0 && tInteriorFade < 1.0) ? rainRipples3Oct(vWorldPos.xz * 0.82, uTime * 0.68, viewDist) * 0.42 * (1.0 - tInteriorFade) : vec3(0.0);
               float flowRip = sin(vAttr.z * 9.0 - uTime * 5.2 + pvNoise2(vWorldPos.xz * 5.0) * 4.0) * 0.12 * gutterWater;
               float rough = mix(mix(0.50, 0.20, damp), 0.018, puddleT);
               float lipSlope = (gutterLipL - gutterLipR) * (vUv.x < 0.5 ? 0.55 : -0.55);
               vec3 tN = normalize(baseN + vec3(nTex.x * 0.44 + lipSlope, 0.0, nTex.y * 0.44 + flowRip) * (1.0 - puddleT * 0.84) + vec3(tRip.x * 0.45, 0.0, tRip.y * 0.45) * puddleT);
-              float lampCycle = abs(fract(vAttr.z / 15.0) - 0.5) * 15.0;
+              float lampCycle = lampDistance(tLocalS);
               float lampPool = exp(-lampCycle * lampCycle * 0.072) * (1.0 - vAttr.x * 0.20) * tInteriorFade;
               vec3 outdoorAmb = mix(uFogColor * 0.58 + uLightColor * 0.32, vec3(0.20), tInteriorFade);
               vec3 col = asp * mix(1.0, 0.58, damp * 0.62) * (outdoorAmb + vec3(0.92, 0.62, 0.30) * lampPool * 1.15);
@@ -427,7 +454,7 @@
               if (puddleT > 0.02) {
                 float rVert = clamp(R.y, 0.02, 1.0);
                 float reflZ = vAttr.z + (R.z / (rVert + 0.14)) * 4.8;
-                float rLampCyc = abs(fract(reflZ / 13.0) - 0.5) * 13.0;
+                float rLampCyc = lampDistance(reflZ - uSegSStart);
                 float rLampGlow = exp(-rLampCyc * rLampCyc * 0.24) * smoothstep(0.52, 0.10, abs(R.x));
                 float rStripGlow = exp(-pow(abs(R.x) * 6.5, 2.0)) * smoothstep(0.08, 0.48, R.y) * rLampGlow;
                 float rRibDark = smoothstep(0.35, 0.75, sin(reflZ * 0.78));
@@ -442,8 +469,7 @@
               }
               col += evalWetCarReflection(vWorldPos, vec3(tRip.x, 0.0, tRip.y), puddleT * 0.96, damp, rough);
               // Warm amber-gold sodium ceiling lamp reflections gleaming along wet tunnel asphalt (fades cleanly at portal!)
-              float tLampDist = abs(fract(vAttr.z / 13.5) - 0.5) * 13.5;
-              float tLampPool = exp(-tLampDist * tLampDist * 0.085) * smoothstep(0.92, 0.15, abs(vUv.x - 0.5) * 2.0) * tInteriorFade;
+              float tLampPool = exp(-lampCycle * lampCycle * 0.085) * smoothstep(0.92, 0.15, abs(vUv.x - 0.5) * 2.0) * tInteriorFade;
               col += vec3(0.95, 0.62, 0.22) * tLampPool * (0.14 + 0.32 * puddleT);
               col += evalCarHeadlights(vWorldPos, tN, V, asp, rough) * 1.80;
               float studZ = abs(fract(vAttr.z / 6.0) - 0.5) * 6.0;
@@ -461,7 +487,7 @@
               vec3 curb = mix(vec3(0.08, 0.085, 0.092), vec3(0.16, 0.168, 0.178), damp);
               float tLocalS = clamp(vAttr.z - uSegSStart, 0.0, 120.0);
               float tIntF = smoothstep(0.5, 12.0, min(tLocalS, 120.0 - tLocalS));
-              float lampCycle = abs(fract(vAttr.z / 15.0) - 0.5) * 15.0;
+              float lampCycle = lampDistance(tLocalS);
               float lampPool = exp(-lampCycle * lampCycle * 0.065) * tIntF;
               float curbFres = pow(1.0 - max(dot(baseN, V), 0.0), 3.0);
               vec3 col = curb * (mix(0.55, 0.24, tIntF) + vec3(0.92, 0.62, 0.30) * lampPool * 1.05);
@@ -550,7 +576,8 @@
           float strata = 0.5 + 0.5 * sin(vWorldPos.y * 3.2 + pvFbm2(wpPom * 0.24) * 4.4);
           float cragF = pvFbm2(vec2((vWorldPos.x + vWorldPos.z) * 0.34, vWorldPos.y * 0.52));
           float creviceAO = smoothstep(0.18, 0.58, rockH);
-          float gWet = clamp(uWetness, 0.0, 1.0);
+          float ford = uFord * (1.0 - smoothstep(0.82, 1.15, vAttr.x));
+          float gWet = max(uWetness, ford);
           float wetStreakR = smoothstep(0.38, 0.78, pvNoise2(vec2((vWorldPos.x + vWorldPos.z) * 0.96, vWorldPos.y * 0.20))) * mix(0.22, 1.0, gWet);
           vec3 darkSlate = vec3(0.048, 0.056, 0.064);
           vec3 midBasalt = vec3(0.165, 0.178, 0.184);
@@ -591,6 +618,9 @@
                       + mudIsland * 0.14 - rutMask * 0.38 * rutBreak + bermMask * 0.18 + centerCrown * 0.12 * rutBreak;
           float ditchZone = smoothstep(0.70, 0.86, vAttr.x) * (1.0 - smoothstep(0.90, 1.02, vAttr.x));
           float waterLvl = mix(0.16, 0.39, gWet) + vAttr.y * 0.22 + (puddlePatch - 0.5) * 0.38 + (puddleBreak - 0.5) * 0.28 - ditchZone * 0.08;
+          // The same long ruts that load the tires, with local gravel detail.
+          float rutPool = clamp(sin(vAttr.z * 0.22) + 0.15, 0.0, 1.0);
+          waterLvl += 0.06 * rutPool * smoothstep(0.28, 1.0, gWet) + 0.20 * ford;
           float roadArea = 1.0 - smoothstep(0.82, 0.99, vAttr.x + (edgeFbm - 0.5) * 0.18);
           float waterDepth = (waterLvl - surfH) * roadArea;
 
@@ -885,6 +915,8 @@
         uniform sampler2D uStoneNrm;
         uniform sampler2D uBrickAlb;
         uniform sampler2D uBrickNrm;
+        uniform float uLampScale;
+        uniform float uSegSStart;
         uniform sampler2D uWoodAlb;
         uniform sampler2D uWoodNrm;
         uniform sampler2D uRockAlb;
@@ -892,11 +924,15 @@
         uniform sampler2D uGrassAlb;
         uniform sampler2D uGrassNrm;
         ${PV.PBR_GLSL}
+        ${TUNNEL_LIGHT_GLSL}
         out vec4 fragColor;
         void main() {
           int matId = int(floor(vUv.y + 0.5));
           if (matId == 4) {
-            fragColor = vec4(vCol, 1.0);
+            // Limit bloom from distant lamps as their smallest visible span
+            // approaches one pixel. Nearby fixtures keep their authored output.
+            float px = uLampScale > 0.0 ? uLampScale / max(length(uCamPos - vWorldPos), 0.1) : 2.0;
+            fragColor = vec4(vCol * mix(0.22, 1.0, smoothstep(0.30, 2.0, px)), 1.0);
             return;
           }
           vec3 N = normalize(vNrm);
@@ -1110,7 +1146,7 @@
             rough = mix(mix(0.64, 0.38, vStoneH), 0.12, max(seep * 0.72, tileBand * tileGrout * 0.92));
             cc = mix(0.12, 0.76, max(seep * 0.62, tileBand * tileGrout * 0.88));
             met = 0.0;
-            float lampCycle = abs(fract(along / 13.0) - 0.5) * 13.0;
+            float lampCycle = lampDistance(along - uSegSStart);
             float lampPool = exp(-lampCycle * lampCycle * 0.055);
             float crownWarm = smoothstep(0.48, 1.0, arcH) * 0.45 + 0.55;
             // Round 18: Natural balanced sodium-vapor tunnel illumination (less orange oversaturation on wet exit asphalt!)
@@ -1250,7 +1286,7 @@
             float waveHeight = vWaveH * 2.4 + hC * 1.25;
             // 2-Octave Fine & Sparse Expanding Raindrop Ripples on Water
             float rainRingSparkle = 0.0;
-            float rainStrength = smoothstep(0.14, 0.78, uWetness);
+            float rainStrength = smoothstep(0.02, 1.45, uRainLevel);
             if (rainStrength > 0.02 && viewDist < 62.0) {
               float rFade = smoothstep(62.0, 10.0, viewDist) * rainStrength;
               // Octave A: 3x3 sparse delicate concentric rings
@@ -1426,6 +1462,8 @@
     reset(customSeed, skipBuild) {
       for (const seg of this.segments) this._disposeSeg(seg);
       this.segments = [];
+      this._behind = [];
+      this._ahead = [];
       this.nextSegId = 0;
       this.originOffset = [0, 0, 0];
       this.originResets = 0;
@@ -1441,6 +1479,7 @@
       this.recentTypes = [];
       this.recentThemes = [];
       this.sinceSpecial = 0;
+      this._bendPlan = [];
 
       // True Non-Repeating Weighted Markov Biome Director (ZERO cyclic themeOrder loop!)
       // Pure 5-Biome Ecological Pool (Lakeside & Cliffside are orthogonal Landforms combinable with ALL 5 Biomes!)
@@ -1533,6 +1572,7 @@
 
     _appendNextRuleSegment() {
       let type, themeId;
+      let plannedShape;
       let allowVariation = true;
       if (this.forcedType && TEMPLATES[this.forcedType]) {
         type = this.forcedType;
@@ -1543,12 +1583,52 @@
         type = pick.type;
         themeId = pick.themeId;
         allowVariation = this.nextSegId >= 1;
+        if (this.sinceSpecial === 1) {
+          // Every sector has at least five ordinary roads before the next landmark.
+          // A transverse approach and exit keep a full U-turn moving forward in Z.
+          const opening = this.nextSegId === 0;
+          const start = opening ? 0 : Math.floor(this._rand() * 3);
+          this._bendPlan = [];
+          if (opening || this._rand() < 0.62) {
+            this._bendPlan[start] = 'approach';
+            this._bendPlan[start + 1] = 'hairpin180';
+            this._bendPlan[start + 2] = 'square90';
+          }
+          const free = [0, 1, 2, 3, 4].filter(i => !this._bendPlan[i]);
+          this._bendPlan[opening ? 3 : free[Math.floor(this._rand() * free.length)]] = 's_bend';
+        }
+        plannedShape = this._bendPlan[this.sinceSpecial - 1];
       }
       this.forcedType = null;
-      this._appendSegment(type, allowVariation, themeId);
+      this._appendSegment(type, allowVariation, themeId, plannedShape);
     }
 
-    _appendSegment(type, allowVariation, forcedThemeId) {
+    _planBends(shape, sStart, len) {
+      const yaw = this.endYaw;
+      const halfPi = Math.PI / 2;
+      const arc = (start, length, angle) => ({
+        sStart: sStart + start, sApex: sStart + start + length / 2,
+        sEnd: sStart + start + length, angle,
+        radius: length * (1 - TURN_RAMP) / Math.abs(angle),
+      });
+      if (shape === 's_bend') {
+        const angle = (56 + this._rand() * 16) * Math.PI / 180;
+        const side = Math.abs(yaw) + angle > halfPi ? -Math.sign(yaw) : (this._rand() < 0.5 ? 1 : -1);
+        const split = len / 2 + (this._rand() - 0.5) * 12;
+        return [arc(21, split - 26, side * angle), arc(split + 5, len - split - 26, -side * angle)];
+      }
+      if (shape === 'hairpin180') {
+        const length = 164 + this._rand() * 26;
+        return [arc((len - length) / 2, length, -2 * yaw)];
+      }
+      const side = Math.abs(yaw) > 0.30 ? Math.sign(yaw) : (this._rand() < 0.5 ? 1 : -1);
+      const target = shape === 'approach' ? side * halfPi : 0;
+      const length = 104 + this._rand() * 20;
+      const start = sStart === 0 ? 88 : (len - length) * (0.36 + 0.28 * this._rand());
+      return [arc(start, length, target - yaw)];
+    }
+
+    _appendSegment(type, allowVariation, forcedThemeId, plannedShape) {
       const tpl = TEMPLATES[type] || TEMPLATES.gentle_curve;
       const segId = this.nextSegId++, sStart = this.endS, pts = [];
       this.recentTypes.push(type);
@@ -1566,6 +1646,7 @@
       const segLen = (tpl.surfMode === 0) ? ROAD_SEG_LEN : SPECIAL_SEG_LEN;
       const segSamples = Math.max(24, Math.round(segLen / DS));
       const segDS = segLen / segSamples;
+      const bends = plannedShape ? this._planBends(plannedShape, sStart, segLen) : null;
 
       // Procedural mirroring now ENABLED for ALL road themes including Lakeside (left OR right lake!)
       const mirrorFlip = (allowVariation && tpl.surfMode === 0 && this._rand() < 0.48) ? -1 : 1;
@@ -1576,6 +1657,7 @@
       let sign = tpl.sign * mirrorFlip * (type === 'forest_chicanes' ? (segId % 2 === 0 ? 1 : -1) : 1);
       if (this.endYaw > 0.62 && sign > 0) sign = -1;
       else if (this.endYaw < -0.62 && sign < 0) sign = 1;
+      if (bends) sign = Math.sign(bends[0].angle);
 
       // 12-Archetype Curated Natural Biome-Landform Director (includes 28% Winter Glacial Lakeside, 24% Autumn Birch Lake, 22% Kyoto Shrine Lake!)
       let landform = 'slope_open';
@@ -1685,14 +1767,14 @@
 
       // 8-Shape Compound Modular Corner Generator
       const shapeRoll = this._rand();
-      const curveShape = !allowVariation ? 'bell' : (
+      const curveShape = plannedShape || (!allowVariation ? 'bell' : (
         type === 'forest_chicanes' ? 's_chicane' :
         (shapeRoll < 0.16 ? 's_flow' :
          shapeRoll < 0.32 ? 'double_s' :
          shapeRoll < 0.48 ? 'late_apex' :
          shapeRoll < 0.64 ? 'early_apex' :
          shapeRoll < 0.80 ? 'decreasing_apex' : 'bell')
-      );
+      ));
       const curvPhase = this._rand() * 0.55;
       const ecoRecipe = {
         rockDensity: (0.72 + this._rand() * 0.72) * vegPreset.rockMul,
@@ -1727,11 +1809,21 @@
         } else if (curveShape === 'early_apex') {
           curvWave = Math.pow(1.0 - u, 0.72) * bell * 1.50 * straightBuf;
         }
-        let curv = tpl.curv * lenCurvScale * curvJitter * sign * curvWave;
-        if (yaw > 0.80 && curv > 0) curv *= Math.max(0.0, 1.0 - (yaw - 0.80) / 0.24);
-        else if (yaw < -0.80 && curv < 0) curv *= Math.max(0.0, 1.0 - (-yaw - 0.80) / 0.24);
-        if (Math.abs(yaw) > 0.90) curv += (-Math.sign(yaw) * 0.0046 * endFade);
-        if (i === 0 || i === segSamples) curv = 0.0;
+        let curv, nextYaw;
+        if (bends) {
+          nextYaw = this.endYaw;
+          for (const bend of bends) {
+            nextYaw += bend.angle * bendProgress((s + segDS - bend.sStart) / (bend.sEnd - bend.sStart));
+          }
+          curv = (nextYaw - yaw) / segDS;
+        } else {
+          curv = tpl.curv * lenCurvScale * curvJitter * sign * curvWave;
+          if (yaw > 0.80 && curv > 0) curv *= Math.max(0.0, 1.0 - (yaw - 0.80) / 0.24);
+          else if (yaw < -0.80 && curv < 0) curv *= Math.max(0.0, 1.0 - (-yaw - 0.80) / 0.24);
+          if (Math.abs(yaw) > 0.90) curv += (-Math.sign(yaw) * 0.0046 * endFade);
+          if (i === 0 || i === segSamples) curv = 0.0;
+          nextYaw = Math.max(-YAW_MAX, Math.min(YAW_MAX, yaw + curv * segDS));
+        }
 
         let pitch = 0.0;
         if (elevProfile === 'flat_plain') {
@@ -1750,7 +1842,7 @@
         pitch = Math.max(-0.165, Math.min(0.165, pitch));
         if (i === 0 || i === segSamples) pitch = 0.0;
 
-        const bank = (i === 0 || i === segSamples) ? 0.0 : (tpl.bank * sign * curvWave * 0.85);
+        const bank = bends ? curv * 4.8 : (i === 0 || i === segSamples) ? 0.0 : (tpl.bank * sign * curvWave * 0.85);
         const fwd = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
         const fl = Math.hypot(fwd[0], fwd[1], fwd[2]) || 1;
         fwd[0]/=fl; fwd[1]/=fl; fwd[2]/=fl;
@@ -1758,14 +1850,32 @@
         pts.push({ s, pos: [x, y, z], yaw, pitch, bank, curv, fwd, right, wet: segWet });
 
         if (i < segSamples) {
-          yaw = Math.max(-YAW_MAX, Math.min(YAW_MAX, yaw + curv * segDS));
-          x += Math.sin(yaw) * Math.cos(pitch) * segDS;
-          z += Math.cos(yaw) * Math.cos(pitch) * segDS;
+          const travelYaw = bends ? (yaw + nextYaw) * 0.5 : nextYaw;
+          yaw = nextYaw;
+          x += Math.sin(travelYaw) * Math.cos(pitch) * segDS;
+          z += Math.cos(travelYaw) * Math.cos(pitch) * segDS;
           y = Math.max(-35.0, Math.min(145.0, y + Math.sin(pitch) * segDS));
         }
       }
       const last = pts[pts.length - 1];
       this.endPos = last.pos.slice(); this.endYaw = last.yaw; this.endS = last.s;
+
+      // The straight arms of a hairpin face each other across the same hillside.
+      // Carry the inside width through both seams, including rows with zero curvature.
+      if (curveShape === 'hairpin180') {
+        const limit = -sign * (last.pos[2] - pts[0].pos[2]) * 0.57;
+        for (let i = 0; i < pts.length; i++) {
+          const k = Math.max(Math.abs(pts[i].curv), Math.abs(pts[i - 1]?.curv || 0));
+          pts[i].insideLimit = -sign * Math.min(Math.abs(limit), 0.95 / k);
+        }
+        this._taperInsideLimit(prevSeg.pts, sStart, limit);
+        // Both arms remain in the driver's view until the exit turns away.
+        // Stagger eviction so the two replacement meshes build on separate frames.
+        prevSeg.keepUntilS = last.s + 104;
+      } else if (prevSeg?.curveShape === 'hairpin180') {
+        this._taperInsideLimit(pts, sStart, prevSeg.pts[0].insideLimit);
+        prevSeg.keepUntilS = sStart + 160;
+      }
 
       const [tgtL, tgtR] = this._profileTargetsFor(hillMode, tpl.surfMode, themeId, landform);
       let leftStart = prevSeg ? prevSeg.leftEnd : tgtL;
@@ -1774,25 +1884,21 @@
         prevSeg.leftEnd = 1.0;
         prevSeg.rightEnd = 1.0;
         prevSeg.nextIsTunnel = true;
-        this._disposeSeg(prevSeg);
-        this._buildSegmentMeshes(prevSeg);
         leftStart = 1.0;
         rightStart = 1.0;
       } else if (tpl.surfMode === 1 && prevSeg && prevSeg.surfMode === 0) {
         prevSeg.leftEnd = -0.92;
         prevSeg.rightEnd = -0.92;
         prevSeg.nextIsBridge = true;
-        this._disposeSeg(prevSeg);
-        this._buildSegmentMeshes(prevSeg);
         leftStart = -0.92;
         rightStart = -0.92;
       }
 
       const seg = {
-        id: segId, type, name: tpl.name, sharp: tpl.sharp, sign, wet: segWet,
+        id: segId, type, name: tpl.name, sharp: !!bends || tpl.sharp, sign, wet: segWet,
         hillMode, surfMode: tpl.surfMode, bridgeStyle: tpl.bridgeStyle || 'truss', biome,
         len: segLen, samples: segSamples, landform, hasLake, hasCloudSea, vegPreset, archPreset,
-        themeId, themeName: themeObj.name, curveShape, ecoRecipe,
+        themeId, themeName: themeObj.name, curveShape, bends, ecoRecipe,
         prevThemeId: prevSeg ? (prevSeg.themeId !== undefined ? prevSeg.themeId : themeId) : themeId,
         elevProfile,
         prevHillMode: prevSeg ? prevSeg.hillMode : hillMode,
@@ -1822,9 +1928,22 @@
       }
     }
 
+    _taperInsideLimit(pts, seamS, limit) {
+      for (const p of pts) {
+        // Parallel lead-ins are at most 80 m. Release the cap as the two roads diverge.
+        const d = Math.max(0, Math.abs(p.s - seamS) - 80);
+        p.insideLimit = limit + Math.sign(limit) * d * d * 0.04;
+      }
+    }
+
     mapLat(p, lat) {
       const kappa = (p && p.curv) ? p.curv : 0;
       const absK = Math.abs(kappa);
+      if (p?.insideLimit * lat > 0) {
+        const span = Math.abs(p.insideLimit) * 0.5;
+        if (Math.abs(lat) <= span) return lat;
+        return Math.sign(lat) * (span + span * Math.tanh((Math.abs(lat) - span) / span));
+      }
       if (absK > 1e-4 && lat * kappa < 0 && Math.abs(lat) > ROAD_HALF_W + 2.0) {
         const maxSafe = Math.max(ROAD_HALF_W + 3.0, 0.66 / absK);
         const signL = lat < 0 ? -1 : 1;
@@ -1837,17 +1956,20 @@
     }
 
     sampleRoadSurfaceY(s, lat) {
-      const sp = this.sampleAtS(s);
-      if (!sp) return 0;
+      // Five height queries per physics tick only need elevation and bank.
+      const span = this._sampleSpan(s);
+      if (!span) return 0;
+      const { a, b, t, seg } = span;
+      const y = a.pos[1] + (b.pos[1] - a.pos[1]) * t;
       const clampedLat = Math.max(-ROAD_HALF_W, Math.min(ROAD_HALF_W, lat));
-      const bankY = Math.sin(sp.bank) * clampedLat;
-      if (sp.seg.surfMode !== 0) {
-        return sp.pos[1] + bankY + 0.03;
+      const bankY = Math.sin(a.bank + (b.bank - a.bank) * t) * clampedLat;
+      if (seg.surfMode !== 0) {
+        return y + bankY + 0.03;
       }
       const u = Math.abs(clampedLat) / ROAD_HALF_W;
       const rut = Math.exp(-Math.pow((u - 0.42) / 0.22, 2)) * 0.06;
       const prof = 0.04 * (1.0 - u * u) - rut - (u > 0.85 ? (u - 0.85) * 0.8 : 0);
-      return sp.pos[1] + bankY + prof;
+      return y + bankY + prof;
     }
 
     _clearanceCapY(wx, wz, skipSegId, isWater, currentS) {
@@ -1987,10 +2109,6 @@
         const sm = this._profBlend(seg, u);
         const profL = seg.leftStart + (seg.leftEnd - seg.leftStart) * sm;
         const profR = seg.rightStart + (seg.rightEnd - seg.rightStart) * sm;
-
-        // MATHEMATICAL ANTI-FOLDING CLAMP
-        const kappa = p.curv || 0;
-        const absK = Math.abs(kappa);
 
         for (let j = 0; j < cols; j++) {
           const lat = CROSS_LATS[j];
@@ -2207,7 +2325,7 @@
       const pos = [], nrm = [], uv = [], col = [], idx = [];
 
       // matId encoded in uv.y: 0=Steel, 1=StoneMasonry, 2=Timber, 3=TunnelConcrete, 4=Emissive, 5=Reflector
-      const addQuad = (p0, p1, p2, p3, c, matId, uVal) => {
+      const addQuad = (p0, p1, p2, p3, c, matId, uVal, endColor = c) => {
         const b = pos.length / 3;
         const ux = p1[0]-p0[0], uy = p1[1]-p0[1], uz = p1[2]-p0[2];
         const vx = p2[0]-p0[0], vy = p2[1]-p0[1], vz = p2[2]-p0[2];
@@ -2217,7 +2335,8 @@
         const m = matId !== undefined ? matId : 0;
         const uvx = uVal !== undefined ? uVal : 0;
         for (const p of [p0, p1, p2, p3]) {
-          pos.push(p[0], p[1], p[2]); nrm.push(nx, ny, nz); uv.push(uvx, m); col.push(c[0], c[1], c[2]);
+          const color = p === p2 || p === p3 ? endColor : c;
+          pos.push(p[0], p[1], p[2]); nrm.push(nx, ny, nz); uv.push(uvx, m); col.push(color[0], color[1], color[2]);
         }
         idx.push(b, b+1, b+2, b, b+2, b+3);
       };
@@ -2238,7 +2357,7 @@
       };
 
       // Smooth 12-sided cylindrical pipe/jet-fan housing (replaces boxy low-poly beams for fans & conduits!)
-      const addCylinder = (a, b, r, segs, c, matId) => {
+      const addCylinder = (a, b, r, segs, c, matId, closeLamp = false) => {
         const dx = b[0]-a[0], dy = b[1]-a[1], dz = b[2]-a[2];
         const up = Math.abs(dy) > Math.hypot(dx, dz) * 0.9 ? [1,0,0] : [0,1,0];
         let sx = dy*up[2]-dz*up[1], sy = dz*up[0]-dx*up[2], sz = dx*up[1]-dy*up[0];
@@ -2256,10 +2375,15 @@
           const p2 = [b[0]+n1[0]*r, b[1]+n1[1]*r, b[2]+n1[2]*r];
           const p3 = [b[0]+n0[0]*r, b[1]+n0[1]*r, b[2]+n0[2]*r];
           addSmoothQuad(p0, p1, p2, p3, n0, n1, n1, n0, k/segs, (k+1)/segs, (k+1)/segs, k/segs, c, m);
+          if (closeLamp && k > 0 && k < segs - 1) {
+            // The glowing end disk shares the side vertices of the diffuser.
+            const end = pos.length / 3 - 1;
+            idx.push(end - k * 4, end, end - 1);
+          }
         }
       };
 
-      const addBeam = (a, b, r, c, matId) => {
+      const addBeam = (a, b, r, c, matId, endColor) => {
         const dx = b[0]-a[0], dy = b[1]-a[1], dz = b[2]-a[2];
         const up = Math.abs(dy) > Math.hypot(dx, dz) * 0.9 ? [1,0,0] : [0,1,0];
         let sx = dy*up[2]-dz*up[1], sy = dz*up[0]-dx*up[2], sz = dx*up[1]-dy*up[0];
@@ -2275,7 +2399,7 @@
         const ra = ring(a), rb = ring(b);
         for (let k = 0; k < 4; k++) {
           const kn = (k + 1) % 4;
-          addQuad(ra[k], ra[kn], rb[kn], rb[k], c, matId);
+          addQuad(ra[k], ra[kn], rb[kn], rb[k], c, matId, 0, endColor);
         }
       };
 
@@ -2706,6 +2830,39 @@
 
         const tStart = 2, tEnd = N - 3;
 
+        const ptOff = (p, lat, h, fwdOff) => [
+          p.pos[0] + p.right[0] * lat + p.fwd[0] * fwdOff,
+          p.pos[1] + h,
+          p.pos[2] + p.right[2] * lat + p.fwd[2] * fwdOff,
+        ];
+
+        // A single shell in the mounting surface's local frame. Adjacent
+        // rings share edges, so no metal face can cover the diffuser.
+        const addLamp = (point, halfW, halfH, caseDepth, glassDepth, color) => {
+          const ring = (w, h, d) => [
+            point(-w, -h, d), point(w, -h, d), point(w, h, d), point(-w, h, d)
+          ];
+          const back = ring(halfW, halfH, 0);
+          const rim = ring(halfW, halfH, caseDepth);
+          const inset = ring(halfW * 0.84, halfH * 0.80, caseDepth);
+          const lens = ring(halfW * 0.79, halfH * 0.75, caseDepth + glassDepth);
+          addQuad(back[3], back[2], back[1], back[0], ribC, 0);
+          for (let k = 0; k < 4; k++) {
+            const j = (k + 1) % 4;
+            addQuad(back[k], back[j], rim[j], rim[k], ribC, 0);
+            addQuad(rim[k], rim[j], inset[j], inset[k], ribC, 0);
+            addQuad(inset[k], inset[j], lens[j], lens[k], color, 4);
+          }
+          addQuad(lens[0], lens[1], lens[2], lens[3], color, 4);
+        };
+        const wallLamp = (p, side, height, along, color) => {
+          // Carry the face past the inside edge of the curved steel ribs.
+          const inner = Math.sqrt((R - 0.34) ** 2 - (height + 0.21) ** 2);
+          const mount = Math.sqrt(R * R - (height - 0.21) ** 2) + 0.02;
+          addLamp((u, v, d) => ptOff(p, side * (mount - d), height + v, along - side * u),
+                  0.17, 0.21, mount - inner + 0.025, 0.18, color);
+        };
+
         // 1. Smoothly Sculpted Mountain Overburden Massif recessed cleanly BEHIND the portal massif collars (tStart+2..tEnd-2, ZERO flat visor sticking over portal!)
         const mStart = tStart + 2, mEnd = tEnd - 2;
         const mLats = [-52.0, -34.0, -20.0, -11.5, -5.0, 0.0, 5.0, 11.5, 20.0, 34.0, 52.0];
@@ -2777,7 +2934,7 @@
           }
           // Raised beveled concrete maintenance curbs, drainage lips, handrails & cable trays along both walls
           for (const side of [-1, 1]) {
-            addBeam(ptAt(p0, side * (ROAD_HALF_W + 0.58), 0.28), ptAt(p1, side * (ROAD_HALF_W + 0.58), 0.28), 0.48, [0.16, 0.17, 0.18], 3);
+            addBeam(ptAt(p0, side * (ROAD_HALF_W + 0.58), 0.28), ptAt(p1, side * (ROAD_HALF_W + 0.58), 0.28), 0.48, [p0.s, 0.16, 0.17], 3, [p1.s, 0.16, 0.17]);
             addBeam(ptAt(p0, side * (ROAD_HALF_W + 0.10), 0.10), ptAt(p1, side * (ROAD_HALF_W + 0.10), 0.10), 0.10, [0.12, 0.13, 0.14], 0);
             addCylinder(ptAt(p0, side * (ROAD_HALF_W + 0.26), 1.02), ptAt(p1, side * (ROAD_HALF_W + 0.26), 1.02), 0.032, 6, ribC, 0);
             if (i % 2 === 0) {
@@ -2799,7 +2956,7 @@
             const sgn = (i % 16 === 3) ? -1 : 1;
             addBeam(ptAt(p0, sgn * (R - 0.34), 1.45), ptAt(p0, sgn * (R - 0.34), 2.28), 0.32, [0.12, 0.13, 0.14], 0);
             addBeam(ptAt(p0, sgn * (R - 0.22), 1.62), ptAt(p0, sgn * (R - 0.22), 2.12), 0.20, [0.76, 0.16, 0.10], 0);
-            addBeam(ptAt(p0, sgn * (R - 0.24), 2.38), ptAt(p0, sgn * (R - 0.24), 2.54), 0.10, amberC, 4);
+            wallLamp(p0, sgn, 2.52, 0, amberC);
           }
           // Central overhead power conduit spine
           addCylinder(ptAt(p0, 0.0, H - 0.20), ptAt(p1, 0.0, H - 0.20), 0.11, 8, ribC, 0);
@@ -2825,18 +2982,18 @@
               addQuad(ptZ(p0, c0*rIn, s0*hIn,   halfZ), ptZ(p0, c0*rOut, s0*hOut,  halfZ), ptZ(p0, c1*rOut, s1*hOut,  halfZ), ptZ(p0, c1*rIn, s1*hIn,   halfZ), ribC, 0);
             }
           }
-          // Warm sodium ceiling lamp fixtures + industrial pendant bowl lamps (1:1 隧道内.jpg!) every 3 bays (~13m)
-          if (i % 3 === 1) {
-            addBeam(ptAt(p0, -0.95, H - 0.34), ptAt(p0, 0.95, H - 0.34), 0.20, ribC, 0);
-            addBeam(ptAt(p0, -0.78, H - 0.45), ptAt(p0, 0.78, H - 0.45), 0.14, lampC, 4);
-            // Hanging pendant bowl lamp on alternate bays
+          // Expose the full diffuser below the crown rib and conduit.
+          if (i >= FIRST_LAMP && (i - FIRST_LAMP) % LAMP_STRIDE === 0) {
+            addLamp((u, v, d) => ptOff(p0, u, H - 0.28 - d, -v),
+                    0.95, 0.24, 0.18, 0.22, lampC);
+            // Offset bowls to the right of the strips, opposite the exit signs.
             if (i % 6 === 1) {
-              addCylinder(ptAt(p0, 0.0, H - 0.20), ptAt(p0, 0.0, H - 0.82), 0.04, 6, ribC, 0);
-              addCylinder(ptAt(p0, 0.0, H - 0.82), ptAt(p0, 0.0, H - 0.98), 0.36, 10, ribC, 0);
-              addCylinder(ptAt(p0, 0.0, H - 0.98), ptAt(p0, 0.0, H - 1.12), 0.26, 10, lampC, 4);
+              const pendant = drop => ptAt(pts[i - 1], 1.45, H - drop);
+              addCylinder(pendant(0.30), pendant(0.82), 0.04, 6, ribC, 0);
+              addCylinder(pendant(0.82), pendant(0.98), 0.36, 10, ribC, 0);
+              addCylinder(pendant(0.98), pendant(1.18), 0.26, 10, lampC, 4, true);
             }
-            addBeam(ptAt(p0, -(R - 0.18), 1.32), ptAt(p0, -(R - 0.18), 1.66), 0.10, amberC, 4);
-            addBeam(ptAt(p0,  (R - 0.18), 1.32), ptAt(p0,  (R - 0.18), 1.66), 0.10, amberC, 4);
+            for (const side of [-1, 1]) wallLamp(p0, side, 1.51, 0.75, amberC);
           }
           // Twin 16-segment cylindrical overhead tunnel jet fans every 6 bays + green exit markers (ZERO square boxes!)
           if (i % 6 === 4) {
@@ -2848,10 +3005,12 @@
               addBeam(ptAt(p0, fx - 0.28, H - 0.68), ptAt(p0, fx - 0.28, H - 0.06), 0.055, ribC, 0);
               addBeam(ptAt(p0, fx + 0.28, H - 0.68), ptAt(p0, fx + 0.28, H - 0.06), 0.055, ribC, 0);
             }
-            addBeam(ptAt(p0, -(R - 0.16), 2.12), ptAt(p0, -(R - 0.16), 2.44), 0.13, greenExit, 4);
-            // Overhead lane-status green/amber LED indicator sign mounted on tunnel crown rib
-            addBeam(ptAt(p0, -0.55, H - 0.58), ptAt(p0, 0.55, H - 0.58), 0.14, ribC, 0);
-            addBeam(ptAt(p0, -0.22, H - 0.64), ptAt(p0, 0.22, H - 0.64), 0.08, greenExit, 4);
+            wallLamp(p0, -1, 2.12, 0, greenExit);
+            // The sign has its own mount beside the conduit, before the fans.
+            const sign = pts[i - 1];
+            addBeam(ptAt(sign, -1.35, H - 0.10), ptAt(sign, -1.35, H - 0.58), 0.04, ribC, 0);
+            addLamp((u, v, d) => ptOff(sign, u - 1.35, H - 0.73 + v, 0.08 - d),
+                    0.46, 0.17, 0.16, 0.06, greenExit);
           }
         }
 
@@ -2860,11 +3019,6 @@
           const wallTop = H + 2.65;
           const spanHalfW = R + 5.4; // Wide dressed-stone headwall
           const wingOuterW = spanHalfW + 6.8; // Flared aged-brick wing walls tucking deep into hillside!
-          const ptOff = (p, lat, h, fwdOff) => [
-            p.pos[0] + p.right[0] * lat + p.fwd[0] * fwdOff,
-            p.pos[1] + h,
-            p.pos[2] + p.right[2] * lat + p.fwd[2] * fwdOff,
-          ];
           const brickPortal = [0.46, 0.21, 0.14];
           const capConcrete = [0.22, 0.23, 0.22];
           // Smooth continuous arched coping profile across the entire headwall + brick wings (matches err_06 gently arched cornice!)
@@ -2872,12 +3026,19 @@
             const t = Math.min(1.0, latAbs / wingOuterW);
             return wallTop - 2.65 * t * t;
           };
+          const wallPoint = (lat, h) => ptOff(pPortal, lat, h, dirSign * 0.54);
+          // Increasing lateral coordinates wind toward the entrance. Keep both
+          // sides of each portal facing out, including the mirrored wing panels.
+          const addWallPanel = (latDir, a, b, c, d, color, matId) => {
+            if (latDir === dirSign) addQuad(b, a, d, c, color, matId);
+            else addQuad(a, b, c, d, color, matId);
+          };
 
           // A. Continuous stone arch ring + recessed dark-stone inner molding + spandrel headwall up to smooth arched coping
           for (let a = 0; a < archSegs; a++) {
             const a0 = (a / archSegs) * Math.PI, a1 = ((a + 1) / archSegs) * Math.PI;
             const lat0 = -Math.cos(a0) * R, h0 = Math.sin(a0) * H;
-            const lat1 = -Math.cos(a1) * R, h1 = Math.sin(a1) * H;
+            const lat1 = -Math.cos(a1) * R, h1 = a + 1 === archSegs ? 0 : Math.sin(a1) * H;
             const isKey = Math.abs(a - archSegs * 0.5 + 0.5) < 1.3;
             const vRad = isKey ? 0.54 : 0.44;
             // Heavy sculpted stone voussoir arch ring + inner chamfered reveal ring
@@ -2889,11 +3050,9 @@
             // Solid dressed-stone spandrel wall filling cleanly between arch ring and gently arched top coping
             const bl0 = -Math.cos(a0) * spanHalfW, bh0 = copingH(Math.abs(bl0));
             const bl1 = -Math.cos(a1) * spanHalfW, bh1 = copingH(Math.abs(bl1));
-            addQuad(
-              ptOff(pPortal, lat0, h0, dirSign * 0.54),
-              ptOff(pPortal, lat1, h1, dirSign * 0.54),
-              ptOff(pPortal, bl1, bh1, dirSign * 0.54),
-              ptOff(pPortal, bl0, bh0, dirSign * 0.54),
+            addWallPanel(1,
+              wallPoint(lat0, h0), wallPoint(lat1, h1),
+              wallPoint(bl1, bh1), wallPoint(bl0, bh0),
               portalStone, 1
             );
             // Overhanging arched stone/concrete drip coping cap (projecting forward with crisp shadow lip!)
@@ -2956,12 +3115,11 @@
           // B. Solid Stone Headwall Piers + Curved Aged-Brick Wing Walls tucked deeply into flanking rocky hillsides!
           for (const sgn of [-1, 1]) {
             const hSpanEdge = copingH(spanHalfW);
-            // Solid stone masonry pier anchored -9m into bedrock (eliminates any under-pier void!)
-            addQuad(
-              ptOff(pPortal, sgn * R, -9.0, dirSign * 0.54),
-              ptOff(pPortal, sgn * spanHalfW, -9.0, dirSign * 0.54),
-              ptOff(pPortal, sgn * spanHalfW, hSpanEdge, dirSign * 0.54),
-              ptOff(pPortal, sgn * R, copingH(R), dirSign * 0.54),
+            // Share the spandrel's diagonal edge from the arch foot to the
+            // outer coping. Extending the pier above it causes depth fighting.
+            addWallPanel(sgn,
+              wallPoint(sgn * R, -9.0), wallPoint(sgn * spanHalfW, -9.0),
+              wallPoint(sgn * spanHalfW, hSpanEdge), wallPoint(sgn * R, 0),
               portalStone, 1
             );
             // 6-segment curved aged-brick retaining wing wall sweeping smoothly BACK (-5.8m) and plunging into native mountain slope (ZERO floating gap!)
@@ -2974,7 +3132,7 @@
               const fwdB = dirSign * (0.54 + Math.sin(t1 * Math.PI) * 0.65 - t1 * t1 * 5.8);
               const hTopA = copingH(Math.abs(latA)) * (1.0 - t0 * 0.34);
               const hTopB = copingH(Math.abs(latB)) * (1.0 - t1 * 0.34);
-              addQuad(
+              addWallPanel(sgn,
                 ptOff(pPortal, latA, -10.5, fwdA),
                 ptOff(pPortal, latB, -10.5, fwdB),
                 ptOff(pPortal, latB, hTopB, fwdB),
@@ -2989,8 +3147,8 @@
           for (const side of [-1, 1]) {
             const lx = side * (R + 1.85);
             const ly = H * 0.78;
-            addBeam(ptOff(pPortal, lx, ly - 0.38, dirSign * 0.62), ptOff(pPortal, lx, ly + 0.38, dirSign * 0.62), 0.24, [0.10, 0.11, 0.12], 0);
-            addBeam(ptOff(pPortal, lx, ly - 0.26, dirSign * 0.72), ptOff(pPortal, lx, ly + 0.26, dirSign * 0.72), 0.16, [4.2, 2.85, 0.95], 4);
+            addLamp((u, v, d) => ptOff(pPortal, lx - dirSign * u, ly + v, dirSign * (0.52 + d)),
+                    0.24, 0.38, 0.19, 0.095, [4.2, 2.85, 0.95]);
           }
         };
 
@@ -3000,17 +3158,31 @@
       return PV.createMesh(this.gl, { positions: pos, normals: nrm, uvs: uv, colors: col, indices: idx });
     }
 
-    sampleAtS(s) {
-      if (!this.segments.length) return null;
-      let seg = this.segments[0];
+    segmentAt(s) {
       for (let i = 0; i < this.segments.length; i++) {
-        if (s <= this.segments[i].sEnd || i === this.segments.length - 1) { seg = this.segments[i]; break; }
+        if (s <= this.segments[i].sEnd || i === this.segments.length - 1) return this.segments[i];
       }
+      return null;
+    }
+
+    // Internal scratch only. Public samples remain independent of later queries.
+    _sampleSpan(s) {
+      const seg = this.segmentAt(s);
+      if (!seg) return null;
       const segLen = seg.len || SEG_LEN;
       const nSamp = seg.samples || (seg.pts.length - 1);
       const localS = Math.max(0, Math.min(segLen, s - seg.sStart));
       const f = (localS / segLen) * nSamp, i0 = Math.min(nSamp - 1, Math.floor(f)), t = f - i0;
-      const a = seg.pts[i0], b = seg.pts[i0 + 1], lerp = (u, v) => u + (v - u) * t;
+      const span = this._span;
+      span.seg = seg; span.a = seg.pts[i0]; span.b = seg.pts[i0 + 1]; span.t = t;
+      return span;
+    }
+
+    sampleAtS(s) {
+      const span = this._sampleSpan(s);
+      if (!span) return null;
+      const { seg, a, b, t } = span;
+      const lerp = (u, v) => u + (v - u) * t;
       let dyaw = b.yaw - a.yaw;
       while (dyaw > Math.PI) dyaw -= Math.PI * 2;
       while (dyaw < -Math.PI) dyaw += Math.PI * 2;
@@ -3018,6 +3190,8 @@
       return {
         s, pos: [lerp(a.pos[0], b.pos[0]), lerp(a.pos[1], b.pos[1]), lerp(a.pos[2], b.pos[2])],
         yaw, pitch, bank,
+        curv: lerp(a.curv, b.curv),
+        insideLimit: a.insideLimit ? lerp(a.insideLimit, b.insideLimit) : 0,
         right: [-Math.cos(yaw), 0, Math.sin(yaw)],
         fwd: [Math.sin(yaw)*Math.cos(pitch), Math.sin(pitch), Math.cos(yaw)*Math.cos(pitch)],
         seg,
@@ -3025,23 +3199,21 @@
     }
 
     // Smooth 0..1 tunnel enclosure factor for rain occlusion & lighting adaptation
-    tunnelFactor(s) {
-      const sp = this.sampleAtS(s);
-      if (!sp || sp.seg.surfMode !== 2) return 0.0;
-      const localS = s - sp.seg.sStart;
+    tunnelFactor(s, seg = this.segmentAt(s)) {
+      if (!seg || seg.surfMode !== 2) return 0.0;
+      const localS = s - seg.sStart;
       const inF = Math.max(0, Math.min(1, (localS - 6.0) / 10.0));
-      const segLen = sp.seg.len || SEG_LEN;
+      const segLen = seg.len || SEG_LEN;
       const outF = Math.max(0, Math.min(1, (segLen - 8.0 - localS) / 10.0));
       return Math.min(inF, outF);
     }
 
     // Smooth 0..1 bridge span factor for spatial acoustics (hollow deck resonance + expansion joints + river gorge rush)
-    bridgeFactor(s) {
-      const sp = this.sampleAtS(s);
-      if (!sp || sp.seg.surfMode !== 1) return 0.0;
-      const localS = s - sp.seg.sStart;
+    bridgeFactor(s, seg = this.segmentAt(s)) {
+      if (!seg || seg.surfMode !== 1) return 0.0;
+      const localS = s - seg.sStart;
       const inF = Math.max(0, Math.min(1, (localS - 3.0) / 8.0));
-      const segLen = sp.seg.len || SEG_LEN;
+      const segLen = seg.len || SEG_LEN;
       const outF = Math.max(0, Math.min(1, (segLen - 4.0 - localS) / 8.0));
       return Math.min(inF, outF);
     }
@@ -3049,12 +3221,11 @@
     // Unified real-time acoustic environment descriptor (zero-allocation reuse object)
     getAcousticEnv(s, out) {
       const env = out || {};
-      const sp = this.sampleAtS(s);
-      const seg = sp ? sp.seg : null;
+      const seg = this.segmentAt(s);
       const surfMode = seg ? (seg.surfMode || 0) : 0;
       const themeId = seg ? (seg.themeId || 0) : 0;
-      env.tunnel = this.tunnelFactor(s);
-      env.bridge = this.bridgeFactor(s);
+      env.tunnel = this.tunnelFactor(s, seg);
+      env.bridge = this.bridgeFactor(s, seg);
       env.surfMode = surfMode;
       env.themeId = themeId;
       env.bridgeStyle = (seg && surfMode === 1) ? (seg.bridgeStyle || 'truss') : 'none';
@@ -3069,8 +3240,7 @@
       return env;
     }
 
-    sampleGroundY(s, lat) {
-      const sp = this.sampleAtS(s);
+    sampleGroundY(s, lat, sp = this.sampleAtS(s)) {
       if (!sp) return 0;
       const latEff = this.mapLat ? this.mapLat(sp, lat) : lat;
       const bankY = Math.sin(sp.bank) * Math.max(-ROAD_HALF_W, Math.min(ROAD_HALF_W, latEff));
@@ -3110,12 +3280,39 @@
       return maxGap;
     }
 
+    translateSegments(dx, dz) {
+      for (const seg of [...this._behind, ...this.segments, ...this._ahead]) {
+        for (const p of seg.pts) { p.pos[0] += dx; p.pos[2] += dz; }
+      }
+    }
+
     updateStream(carS, carPos, onOriginShift, onSegmentsChanged) {
       let changed = false;
-      // True compact sliding-window eviction: dispose passed segment immediately once 24m behind car!
-      while (this.segments.length && carS > this.segments[0].sEnd + 24.0) {
-        this._disposeSeg(this.segments.shift());
-        this._appendNextRuleSegment();
+      // Retain only road descriptions for backtracking. Fresh objects let the
+      // per-segment vegetation cache release the discarded meshes' instances.
+      while (this.segments.length && carS > (this.segments[0].keepUntilS ?? this.segments[0].sEnd) + 24.0) {
+        const old = this.segments.shift();
+        this._disposeSeg(old);
+        this._behind.push({ ...old });
+        if (this._behind.length > ACTIVE_SEGS) this._behind.shift();
+        if (this._ahead.length) {
+          const next = this._ahead.pop();
+          this.segments.push(next);
+          this._buildSegmentMeshes(next);
+        } else {
+          this._appendNextRuleSegment();
+        }
+        changed = true;
+      }
+      // Restore before the camera reaches the seam. The 8 m gap between
+      // thresholds prevents swapping segments on every direction change.
+      while (this._behind.length && carS < (this._behind[this._behind.length - 1].keepUntilS ?? this.segments[0].sStart) + 16.0) {
+        const far = this.segments.pop();
+        this._disposeSeg(far);
+        this._ahead.push({ ...far });
+        const prev = this._behind.pop();
+        this.segments.unshift(prev);
+        this._buildSegmentMeshes(prev);
         changed = true;
       }
       if (carPos[0]*carPos[0] + carPos[2]*carPos[2] > 2400 * 2400) {
@@ -3123,8 +3320,9 @@
         this.originOffset[0] += dx; this.originOffset[2] += dz;
         this.originResets++;
         this.endPos[0] -= dx; this.endPos[2] -= dz;
+        this.translateSegments(-dx, -dz);
+        // Terrain clearance queries must see all neighbors in the new frame.
         for (const seg of this.segments) {
-          for (const p of seg.pts) { p.pos[0] -= dx; p.pos[2] -= dz; }
           this._disposeSeg(seg);
           this._buildSegmentMeshes(seg);
         }
@@ -3191,6 +3389,7 @@
         gl.uniform1f(up.u.uThemeId, seg.themeId || 0);
         gl.uniform1f(up.u.uPrevThemeId, seg.prevThemeId !== undefined ? seg.prevThemeId : (seg.themeId || 0));
         gl.uniform1f(up.u.uSegSStart, seg.sStart || 0);
+        gl.uniform1f(up.u.uFord, seg.type === 'water_crossing' ? 1 : 0);
         if (up.u.uSegSpawnTime) gl.uniform1f(up.u.uSegSpawnTime, seg.spawnTime !== undefined ? seg.spawnTime : -10.0);
         gl.uniform1f(up.u.uSurfMode, seg.surfMode === 2 ? 2.0 : 0.0);
         gl.bindVertexArray(seg.groundMesh.vao);
@@ -3205,6 +3404,8 @@
       const sp = this.structProg;
       gl.useProgram(sp.prog);
       gl.uniformMatrix4fv(sp.u.uViewProj, false, renderer.vpMat);
+      // A typical 20 cm light spans this many pixels at one metre.
+      const lampScale = 0.20 * renderer.height * 0.5 * renderer.projMat[5];
       renderer.bindSharedPBRUniforms(sp.u, time);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex.stoneMasonry.albedo);  gl.uniform1i(sp.u.uStoneAlb, 0);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.tex.stoneMasonry.normal);  gl.uniform1i(sp.u.uStoneNrm, 1);
@@ -3219,6 +3420,8 @@
       gl.disable(gl.CULL_FACE);
       for (const seg of this.segments) {
         if (!seg._vis || !seg.structMesh) continue;
+        gl.uniform1f(sp.u.uLampScale, seg.surfMode === 2 ? lampScale : 0);
+        if (seg.surfMode === 2) gl.uniform1f(sp.u.uSegSStart, seg.sStart);
         gl.bindVertexArray(seg.structMesh.vao);
         gl.drawElements(gl.TRIANGLES, seg.structMesh.count, seg.structMesh.indexType, 0);
       }

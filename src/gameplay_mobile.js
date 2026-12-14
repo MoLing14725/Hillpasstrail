@@ -12,7 +12,7 @@
       driftBank: 'DRIFT BANK', apexClip: 'APEX CLIP', crestAir: 'CREST AIR',
       splash: 'SPLASH THROUGH', cleanSec: 'CLEAN SECTOR', cpClear: 'SPLIT CLEAR',
       wallBreak: 'WALL HIT • CHAIN LOST',
-      steerL: 'L', steerR: 'R', gas: 'GAS', brake: 'BRAKE', drift: 'DRIFT', boost: 'NOS',
+      steerL: 'L', steerR: 'R', gas: 'GAS', brake: 'BRAKE / R', drift: 'DRIFT', boost: 'NOS',
       autoGasTag: 'AUTO',
     },
     zh: {
@@ -20,7 +20,7 @@
       driftBank: '漂移结算', apexClip: '精准切弯', crestAir: '飞坡腾空',
       splash: '破浪涉水', cleanSec: '无撞赛段', cpClear: '分段通过',
       wallBreak: '擦墙中断连击',
-      steerL: 'L', steerR: 'R', gas: '油门', brake: '刹车', drift: '漂移', boost: '氮气',
+      steerL: 'L', steerR: 'R', gas: '油门', brake: '刹车 / 倒车', drift: '漂移', boost: '氮气',
       autoGasTag: '自动',
     },
     ja: {
@@ -28,7 +28,7 @@
       driftBank: 'ドリフト確定', apexClip: 'エイペックス', crestAir: 'クレストジャンプ',
       splash: 'スプラッシュ', cleanSec: 'クリーン区間', cpClear: 'スプリット通過',
       wallBreak: '壁接触・チェイン途切れ',
-      steerL: 'L', steerR: 'R', gas: 'アクセル', brake: 'ブレーキ', drift: 'ドリフト', boost: 'ブースト',
+      steerL: 'L', steerR: 'R', gas: 'アクセル', brake: 'ブレーキ / R', drift: 'ドリフト', boost: 'ブースト',
       autoGasTag: 'AUTO',
     },
   };
@@ -296,7 +296,8 @@
 
     _updateSteerFromClientX(clientX) {
       if (!this._steerPad) return;
-      const rect = this._steerPad.getBoundingClientRect();
+      // Avoid a forced layout on every pointermove while the HUD is animating.
+      const rect = this._steerRect || (this._steerRect = this._steerPad.getBoundingClientRect());
       if (rect.width <= 1) return;
       const norm = ((clientX - rect.left) / rect.width) * 2.0 - 1.0; // -1..+1
       // Crisp deadzone in middle 10%, saturates cleanly to full lock past 68%
@@ -305,8 +306,8 @@
         val = Math.sign(norm) * Math.min(1.0, (Math.abs(norm) - 0.10) / 0.58);
       }
       this.steer = val;
-      if (this._steerL) this._steerL.classList.toggle('pressed', val < -0.12);
-      if (this._steerR) this._steerR.classList.toggle('pressed', val > 0.12);
+      if (this._steerL) this._steerL.classList.toggle('pressed', val < 0);
+      if (this._steerR) this._steerR.classList.toggle('pressed', val > 0);
     }
 
     _recomputeButtons() {
@@ -329,10 +330,12 @@
 
     _wireEvents() {
       if (this._steerPad) {
+        window.addEventListener('resize', () => { this._steerRect = null; });
         this._steerPad.addEventListener('pointerdown', (e) => {
           e.preventDefault();
           if (this._steerPtr !== null) return;
           this._steerPtr = e.pointerId;
+          this._steerRect = null;
           try { this._steerPad.setPointerCapture(e.pointerId); } catch (_) {}
           this._updateSteerFromClientX(e.clientX);
         });

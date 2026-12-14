@@ -45,7 +45,6 @@
       exposure: 0.90,
       rainDensity: 0.58,
       rainOpacity: 0.62,
-      wetness: 0.74,
     },
     overcast: {
       label: 'RAIN',
@@ -154,7 +153,6 @@
       exposure: 0.90,
       rainDensity: 0.78,
       rainOpacity: 0.84,
-      wetness: 0.76,
     },
     clear: {
       label: 'CLEAR',
@@ -173,7 +171,6 @@
       exposure: 0.88,
       rainDensity: 0.0,
       rainOpacity: 0.0,
-      wetness: 0.22,
     },
     mist: {
       label: 'MIST',
@@ -192,7 +189,6 @@
       exposure: 0.90,
       rainDensity: 0.35,
       rainOpacity: 0.45,
-      wetness: 0.62,
     },
   };
 
@@ -219,41 +215,111 @@
   PV.LIGHT.timeKey = 'noon';
   PV.LIGHT.filterKey = 'cinema';
   PV.LIGHT.filterId = 0;
-  PV.LIGHT.wetness = 0.88;
-
-  PV.composeAtmosphere = function () {
-    const p = PV.WEATHER_PRESETS[PV.LIGHT.weatherKey] || PV.WEATHER_PRESETS.overcast;
+  // Build only the two endpoints of a transition. The sky, sound and rain
+  // all read the same interpolated values, independent of graphics quality.
+  function atmosphereFor(key) {
+    const p = PV.WEATHER_PRESETS[key];
+    const out = { storm: key === 'downpour' ? 1 : 0, clear: key === 'clear' ? 1 : 0 };
     const t = PV.TIME_PRESETS[PV.LIGHT.timeKey] || PV.TIME_PRESETS.noon;
     // If weather preset itself is a legacy combined mood (dusk/dawn/goldmist) and time is default noon, keep preset's authored palette;
     // otherwise modulate cleanly by decoupled Time-of-Day tint & sun angle!
-    const useTimeMod = (PV.LIGHT.timeKey !== 'noon') || (PV.LIGHT.weatherKey !== 'dusk' && PV.LIGHT.weatherKey !== 'dawn' && PV.LIGHT.weatherKey !== 'goldmist');
+    const useTimeMod = (PV.LIGHT.timeKey !== 'noon') || (key !== 'dusk' && key !== 'dawn' && key !== 'goldmist');
     const dirSrc = useTimeMod ? t.dir : p.dir;
     const l = Math.hypot(dirSrc[0], dirSrc[1], dirSrc[2]) || 1;
-    PV.LIGHT.dir = [dirSrc[0]/l, dirSrc[1]/l, dirSrc[2]/l];
+    out.dir = [dirSrc[0]/l, dirSrc[1]/l, dirSrc[2]/l];
     const mul3 = (a, b) => [a[0]*b[0], a[1]*b[1], a[2]*b[2]];
     const lt = useTimeMod ? t.tint : [1,1,1];
     const st = useTimeMod ? t.skyTint : [1,1,1];
-    PV.LIGHT.color       = mul3(p.color, lt);
-    PV.LIGHT.hemiSky     = mul3(p.hemiSky, st);
-    PV.LIGHT.hemiGround  = mul3(p.hemiGround, lt);
-    PV.LIGHT.fogColor    = mul3(p.fogColor, st);
-    PV.LIGHT.skyZenith   = mul3(p.skyZenith, st);
-    PV.LIGHT.skyMid      = mul3(p.skyMid || [0.34, 0.41, 0.48], st);
-    PV.LIGHT.skyHorizon  = mul3(p.skyHorizon, st);
-    PV.LIGHT.cloudBright = mul3(p.cloudBright, lt);
-    PV.LIGHT.cloudDark   = mul3(p.cloudDark, st);
-    PV.LIGHT.tyndallColor = mul3(p.tyndallColor, lt);
-    PV.LIGHT.tyndallStrength = Math.min(1.35, (p.tyndallStrength ?? 0.5) * (useTimeMod ? t.tyndall : 1.0));
-    PV.LIGHT.exposure    = (p.exposure || 0.90) * (useTimeMod ? (t.exp / 0.90) : 1.0);
-    PV.LIGHT.rainDensity = p.rainDensity;
-    PV.LIGHT.rainOpacity = p.rainOpacity;
-    PV.LIGHT.wetness     = p.wetness !== undefined ? p.wetness : (p.rainDensity > 1.3 ? 0.96 : (p.rainDensity > 0.6 ? 0.78 : 0.55));
+    out.color       = mul3(p.color, lt);
+    out.hemiSky     = mul3(p.hemiSky, st);
+    out.hemiGround  = mul3(p.hemiGround, lt);
+    out.fogColor    = mul3(p.fogColor, st);
+    out.skyZenith   = mul3(p.skyZenith, st);
+    out.skyMid      = mul3(p.skyMid || [0.34, 0.41, 0.48], st);
+    out.skyHorizon  = mul3(p.skyHorizon, st);
+    out.cloudBright = mul3(p.cloudBright, lt);
+    out.cloudDark   = mul3(p.cloudDark, st);
+    out.tyndallColor = mul3(p.tyndallColor, lt);
+    out.tyndallStrength = Math.min(1.35, (p.tyndallStrength ?? 0.5) * (useTimeMod ? t.tyndall : 1.0));
+    out.exposure    = (p.exposure || 0.90) * (useTimeMod ? (t.exp / 0.90) : 1.0);
+    out.rainDensity = p.rainDensity;
+    out.rainOpacity = p.rainOpacity;
+    return out;
+  }
+
+  const wetPresets = Object.keys(PV.WEATHER_PRESETS).filter(key => key !== 'clear');
+  const skyVectors = ['dir', 'color', 'hemiSky', 'hemiGround', 'fogColor', 'skyZenith',
+                      'skyMid', 'skyHorizon', 'cloudBright', 'cloudDark', 'tyndallColor'];
+  const skyScalars = ['rainDensity', 'rainOpacity', 'tyndallStrength', 'exposure', 'storm', 'clear'];
+  const FADE_SECONDS = 8;
+  let fromKey, toKey, fromSky, toSky, fade, hold, wetPeriods;
+
+  function blendAtmosphere() {
+    const L = PV.LIGHT;
+    const t = fade * fade * (3 - 2 * fade);
+    L.weatherKey = t < 0.5 ? fromKey : toKey;
+    for (const k of skyVectors) {
+      const a = fromSky[k], b = toSky[k], v = L[k] || (L[k] = [0, 0, 0]);
+      for (let i = 0; i < 3; i++) v[i] = a[i] * (1 - t) + b[i] * t;
+    }
+    const d = L.dir, len = Math.hypot(d[0], d[1], d[2]);
+    for (let i = 0; i < 3; i++) d[i] /= len;
+    for (const k of skyScalars) L[k] = fromSky[k] * (1 - t) + toSky[k] * t;
+    // Show the intervening shower while droplets are still visible.
+    if (L.weatherKey === 'clear' && L.rainDensity > 0.06) L.weatherKey = 'drizzle';
+  }
+
+  PV.composeAtmosphere = function () {
+    fromSky = atmosphereFor(fromKey);
+    toSky = fromKey === toKey ? fromSky : atmosphereFor(toKey);
+    blendAtmosphere();
   };
 
-  PV.applyWeather = function (key) {
-    PV.LIGHT.weatherKey = PV.WEATHER_PRESETS[key] ? key : 'overcast';
+  function pickWeather() {
+    // Guarantee a drying interval after at most two wet spells.
+    if (toKey !== 'clear' && (wetPeriods >= 2 || Math.random() < 0.35)) return 'clear';
+    const choices = wetPresets.filter(key => key !== toKey);
+    return choices[Math.floor(Math.random() * choices.length)];
+  }
+
+  function scheduleWeather(key, immediate) {
+    fromKey = immediate ? key : toKey;
+    toKey = key;
+    wetPeriods = key === 'clear' ? 0 : (immediate ? 1 : wetPeriods + 1);
+    hold = (key === 'clear' ? 38 : 25) + Math.random() * 18;
+    fade = immediate ? 1 : 0;
     PV.composeAtmosphere();
-    return PV.LIGHT.weatherKey;
+  }
+
+  PV.rainFraction = () => Math.min(1, PV.LIGHT.rainDensity / PV.WEATHER_PRESETS.downpour.rainDensity);
+
+  PV.startWeather = function () {
+    toKey = null;
+    wetPeriods = 0;
+    scheduleWeather(pickWeather(), true);
+    PV.LIGHT.wetness = Math.sqrt(PV.rainFraction());
+  };
+
+  PV.updateWeather = function (dt) {
+    if (fade === 1) {
+      hold -= dt;
+      if (hold <= 0) scheduleWeather(pickWeather(), false);
+    }
+    if (fade < 1) {
+      fade = Math.min(1, fade + dt / FADE_SECONDS);
+      blendAtmosphere();
+    }
+    // A thin film forms quickly. Stored surface water drains over up to
+    // 32 seconds and survives time-of-day changes and pauses.
+    const L = PV.LIGHT, target = Math.sqrt(PV.rainFraction());
+    if (target > L.wetness) L.wetness += (target - L.wetness) * (1 - Math.exp(-dt / 5));
+    else L.wetness = Math.max(target, L.wetness - dt / 32);
+  };
+
+  // For the existing gated scene probes only. Player controls never set weather.
+  PV.applyWeather = function (key) {
+    scheduleWeather(PV.WEATHER_PRESETS[key] ? key : 'overcast', true);
+    return toKey;
   };
   PV.applyTime = function (key) {
     PV.LIGHT.timeKey = PV.TIME_PRESETS[key] ? key : 'noon';
@@ -266,7 +332,7 @@
     PV.LIGHT.filterId = f.id;
     return PV.LIGHT.filterKey;
   };
-  PV.applyWeather('overcast');
+  PV.startWeather();
   PV.applyFilter('cinema');
 
   // High-Fidelity Quality Presets (4096 soft shadows, high DPR, dense multi-species foliage, long vista)
@@ -283,21 +349,22 @@
     const t = out || {};
     const kmh = Math.max(0, (car && car.speed ? car.speed : 0) * 3.6);
     let gear = 1;
-    if (kmh < 4) gear = 0;
+    if (car && car.reversing) gear = -1;
+    else if (kmh < 4) gear = 0;
     else {
       for (let g = 1; g <= 6; g++) {
         if (kmh <= GEAR_TOPS[g] || g === 6) { gear = g; break; }
       }
     }
     const lowK = gear > 0 ? GEAR_TOPS[gear - 1] * 0.72 : 0;
-    const hiK = gear > 0 ? GEAR_TOPS[gear] : 38;
+    const hiK = gear > 0 ? GEAR_TOPS[gear] : (gear < 0 ? 31 : 38);
     const baseNorm = gear === 0 ? 0.14 : Math.max(0.24, Math.min(0.96, (kmh - lowK) / Math.max(12, hiK - lowK)));
     const boostAdd = (car && car.boosting) ? 0.08 : 0.0;
     const driftSlip = Math.min(0.10, Math.abs(car && car.driftAngle ? car.driftAngle : 0) * 0.18);
     const rpmNorm = Math.max(0.14, Math.min(0.99, baseNorm + boostAdd + driftSlip));
     t.kmh = kmh;
     t.gear = gear;
-    t.gearLabel = gear === 0 ? 'N' : String(gear);
+    t.gearLabel = gear < 0 ? 'R' : (gear === 0 ? 'N' : String(gear));
     t.rpmNorm = rpmNorm;
     t.rpm = Math.round(1350 + rpmNorm * 6150);
     return t;
@@ -392,6 +459,7 @@ uniform vec3 uCarPos;
 uniform vec3 uCarFwd;
 uniform vec3 uCarRight;
 uniform float uWetness;
+uniform float uRainLevel;
 
 float pvHash21(vec2 p) {
   p = fract(p * vec2(127.1, 311.7));
@@ -675,13 +743,66 @@ vec3 applyFog(vec3 color, vec3 worldPos) {
     mesh.dataA = new Float32Array(maxInstances * 4); mesh.dataB = new Float32Array(maxInstances * 4);
     gl.bindVertexArray(null);
     mesh.maxInstances = maxInstances; mesh.instanceCount = 0;
-    mesh.upload = function (count) {
+    mesh.upload = function (count, dataA = mesh.dataA, dataB = mesh.dataB) {
       mesh.instanceCount = Math.min(count, maxInstances);
       if (mesh.instanceCount <= 0) return;
-      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.instBufA); gl.bufferSubData(gl.ARRAY_BUFFER, 0, mesh.dataA.subarray(0, mesh.instanceCount * 4));
-      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.instBufB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, mesh.dataB.subarray(0, mesh.instanceCount * 4));
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.instBufA); gl.bufferSubData(gl.ARRAY_BUFFER, 0, dataA, 0, mesh.instanceCount * 4);
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.instBufB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, dataB, 0, mesh.instanceCount * 4);
     };
     return mesh;
+  };
+
+  // Pad cached visibility for both camera travel and (for ground cover only)
+  // the maximum change in the view's unit Z axis between uploads.
+  const TRAVEL = 12;
+  const TURN = 0.15;
+  PV.InstanceWindow = class InstanceWindow {
+    constructor(capacity) {
+      this.a = new Float32Array(capacity * 4);
+      this.b = new Float32Array(capacity * 4);
+      this.center = [Infinity, 0, 0];
+      this.back = [0, 0, 0];
+      this.directional = false;
+    }
+
+    moved(pos, dirty, view = null) {
+      const c = this.center, back = this.back;
+      if (!dirty && this.directional === !!view &&
+          Math.hypot(pos[0]-c[0], pos[1]-c[1], pos[2]-c[2]) < TRAVEL &&
+          (!view || Math.hypot(view[2]-back[0], view[6]-back[1], view[10]-back[2]) < TURN)) return false;
+      this.directional = !!view;
+      if (view) { back[0] = view[2]; back[1] = view[6]; back[2] = view[10]; }
+      c[0] = pos[0]; c[1] = pos[1]; c[2] = pos[2];
+      return true;
+    }
+
+    upload(mesh, count, range, shadowRange = 0) {
+      const c = this.center, a = mesh.dataA, b = mesh.dataB;
+      const back = this.back;
+      const far2 = (range + TRAVEL + 0.01) ** 2;
+      const near2 = (shadowRange + TRAVEL + 0.01) ** 2;
+      // Put all potential shadow casters first so both passes share one VAO.
+      let dst = 0;
+      for (let pass = shadowRange ? 0 : 1; pass <= 1; pass++) {
+        for (let i = 0; i < count * 4; i += 4) {
+          const dx = a[i]-c[0], dy = a[i+1]-c[1], dz = a[i+2]-c[2];
+          const d2 = dx*dx + dy*dy + dz*dz;
+          if (d2 > far2 || (shadowRange && (d2 <= near2) !== (pass === 0))) continue;
+          if (this.directional) {
+            // Both ground-cover shaders discard clip.w < -4. A turn can
+            // change depth by at most TURN * distance, even in orbit view.
+            const behind = dx*back[0] + dy*back[1] + dz*back[2] - TRAVEL - 4.01;
+            if (behind > 0 && behind*behind > TURN*TURN*d2) continue;
+          }
+          for (let k = 0; k < 4; k++) {
+            this.a[dst] = a[i+k]; this.b[dst] = b[i+k];
+            dst++;
+          }
+        }
+        if (pass === 0) mesh.shadowCount = dst >> 2;
+      }
+      mesh.upload(dst >> 2, this.a, this.b);
+    }
   };
 
   PV.mulberry32 = function (seed) {

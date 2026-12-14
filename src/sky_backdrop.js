@@ -501,8 +501,8 @@
       if (this.skyProg.u.uSkyHorizon) gl.uniform3fv(this.skyProg.u.uSkyHorizon, PV.LIGHT.skyHorizon);
       if (this.skyProg.u.uCloudBright) gl.uniform3fv(this.skyProg.u.uCloudBright, PV.LIGHT.cloudBright);
       if (this.skyProg.u.uCloudDark) gl.uniform3fv(this.skyProg.u.uCloudDark, PV.LIGHT.cloudDark);
-      if (this.skyProg.u.uStorm) gl.uniform1f(this.skyProg.u.uStorm, PV.LIGHT.weatherKey === 'downpour' ? 1.0 : 0.0);
-      if (this.skyProg.u.uClear) gl.uniform1f(this.skyProg.u.uClear, PV.LIGHT.weatherKey === 'clear' ? 1.0 : 0.0);
+      if (this.skyProg.u.uStorm) gl.uniform1f(this.skyProg.u.uStorm, PV.LIGHT.storm);
+      if (this.skyProg.u.uClear) gl.uniform1f(this.skyProg.u.uClear, PV.LIGHT.clear);
       gl.uniform1f(this.skyProg.u.uTime, time);
       gl.bindVertexArray(this.skyMesh.vao);
       gl.drawElements(gl.TRIANGLES, this.skyMesh.count, this.skyMesh.indexType, 0);

@@ -228,13 +228,22 @@
           vec2 bestN = vec2(0.0);
           float maxBokeh = 0.0;
           float aspectScale = grid.x / (grid.y * aspect);
+          // Centers lie in [0.20, 0.80] within each cell. Reject unreachable
+          // neighbors before hashing, including on wide cockpit side windows.
+          float reach = sizeMax * 1.48;
           for (int dy = -1; dy <= 1; dy++) {
+            if (abs(f.y - float(dy) - 0.5) > 0.301 + reach / aspectScale) continue;
             for (int dx = -1; dx <= 1; dx++) {
+              if (abs(f.x - float(dx) - 0.5) > 0.301 + reach) continue;
               vec2 id = baseId + vec2(float(dx), float(dy));
               float h1 = fract(sin(dot(id + seedOff, vec2(127.1, 311.7))) * 43758.5453);
               if (h1 < thresh) continue;
               float h2 = fract(sin(dot(id + seedOff * 1.7 + 19.3, vec2(269.5, 183.3))) * 43758.5453);
               float h3 = fract(sin(dot(id + seedOff * 2.3 + 47.1, vec2(419.2, 137.9))) * 43758.5453);
+              vec2 ctr = vec2(float(dx), float(dy)) + 0.20 + 0.60 * vec2(h2, h3);
+              vec2 d = (f - ctr) * vec2(1.0, aspectScale);
+              float lenD = length(d);
+              if (lenD > reach) continue;
               // Regional semi-static appear/evaporate envelope (snappier dwell time ~7-12s, ZERO sliding/flowing!)
               vec2 dropUv = (id + vec2(h2, h3)) / grid;
               float regWave = 0.5 + 0.5 * sin(t * (0.24 + h1 * 0.16) + dropUv.x * 4.2 - dropUv.y * 3.6 + h2 * 6.2831);
@@ -243,10 +252,6 @@
               float env = life * smoothstep(0.16, 0.64, regWave);
               if (env < 0.02) continue;
 
-              vec2 ctr = vec2(float(dx), float(dy)) + 0.20 + 0.60 * vec2(h2, h3);
-              vec2 d = (f - ctr) * vec2(1.0, aspectScale);
-              float lenD = length(d);
-              if (lenD > sizeMax * 1.48) continue;
               float ang = atan(d.y, d.x);
               float rot = h1 * 6.2831;
               float lobeMod = mix(0.58, 1.56, fract(h1 * 13.7 + h3 * 5.1));
@@ -414,7 +419,7 @@
             // Animated rain-impact capillary ripples on puddle surface
             float rip1 = sin(vUv.x * 195.0 + vUv.y * 85.0 + uTime * 5.2);
             float rip2 = cos(vUv.x * 130.0 - vUv.y * 145.0 - uTime * 4.1);
-            vec2 ripOff = vec2(rip1 * 0.0045 + rip2 * 0.0028, rip2 * 0.0022);
+            vec2 ripOff = vec2(rip1 * 0.0045 + rip2 * 0.0028, rip2 * 0.0022) * smoothstep(0.0, 1.0, uRainLevel);
             // Planar reflection march upward in screen space with perspective horizon convergence
             float horizonY = 0.54;
             vec2 marchUv = vUv;
@@ -760,6 +765,7 @@
 
     _buildShadowFBO(size) {
       const gl = this.gl;
+      if (this.shadowFBO && this.shadowSize === size) return;
       if (this.shadowFBO) { gl.deleteFramebuffer(this.shadowFBO); gl.deleteTexture(this.shadowTex); }
       this.shadowSize = size;
       this.shadowTex = gl.createTexture();
@@ -780,6 +786,9 @@
       const effDpr = this.dprOverride !== null ? this.dprOverride : this.quality.dpr;
       const w = Math.max(320, Math.round(cssW * effDpr));
       const h = Math.max(200, Math.round(cssH * effDpr));
+      const samples = Math.min(this.quality.msaa, this.maxSamples);
+      if (this.resolveFBO && this.width === w && this.height === h && this.samples === samples) return;
+      this.samples = samples;
       this.canvas.width = w; this.canvas.height = h;
       this.width = w; this.height = h;
       this._buildMainFBOs(w, h);
@@ -798,7 +807,7 @@
       const useHDR = !!(this.extFloat || this.extHalfFloat);
       const colorInternal = useHDR ? gl.RGBA16F : gl.RGBA8;
       const colorType = useHDR ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
-      const samples = Math.min(this.quality.msaa, this.maxSamples);
+      const samples = this.samples;
       this.useMSAA = samples >= 2;
 
       this.sceneColorTex = gl.createTexture();
@@ -899,7 +908,8 @@
       if (u.uCarPos) gl.uniform3fv(u.uCarPos, this.carPos);
       if (u.uCarFwd) gl.uniform3fv(u.uCarFwd, this.carFwd);
       if (u.uCarRight) gl.uniform3fv(u.uCarRight, this.carRight);
-      if (u.uWetness) gl.uniform1f(u.uWetness, L.wetness ?? 0.85);
+      if (u.uWetness) gl.uniform1f(u.uWetness, L.wetness);
+      if (u.uRainLevel) gl.uniform1f(u.uRainLevel, L.rainDensity);
       // Use reserved TEXTURE15 for uShadowMap so multi-biome PBR samplers (TEXTURE0..11) NEVER clobber real-time shadows!
       if (u.uShadowMap) { gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex); gl.uniform1i(u.uShadowMap, 15); }
     }
@@ -911,6 +921,8 @@
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.resolveFBO);
         gl.blitFramebuffer(0, 0, this.width, this.height, 0, 0, this.width, this.height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
         gl.blitFramebuffer(0, 0, this.width, this.height, 0, 0, this.width, this.height, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+        // Only the resolved textures are sampled by bloom and compositing.
+        gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
       }
 
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);

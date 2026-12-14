@@ -6,6 +6,15 @@
 
   const PV = (global.PV = global.PV || {});
   const hash = PV.hash;
+  const GRASS_RANGE = 156;
+  const FLORA_RANGE = 172;
+
+  // Round fractional plant counts per road sample, independently of which
+  // segments are loaded. Lower presets keep a stable subset of each row.
+  function rowCount(budget, seed) {
+    const whole = Math.floor(budget);
+    return whole + (budget > whole && hash(seed) < budget - whole ? 1 : 0);
+  }
 
   function buildGrassTuftGeo() {
     const pos = [], nrm = [], col = [], idx = [];
@@ -265,17 +274,25 @@
   PV.BladesFlowers = class BladesFlowers {
     constructor(gl) {
       this.gl = gl;
-      // High-Capacity Multi-Species Ground Cover Pools sized for 6x228m horizon (ZERO silent truncation!)
-      this.tufts = PV.createInstancedMesh(gl, buildGrassTuftGeo(), 96000);
-      this.flowers = PV.createInstancedMesh(gl, buildFlowerClusterGeo(), 38000);
+      // Worst case across both sides of all six 228 m segments: 460 rows
+      // of seven tufts or 652 rows of five flower clusters per side.
+      this.tufts = PV.createInstancedMesh(gl, buildGrassTuftGeo(), 40000);
+      this.flowers = PV.createInstancedMesh(gl, buildFlowerClusterGeo(), 40000);
       this.ferns = PV.createInstancedMesh(gl, buildFernGeo(), 26000);
       this.fallenLeaves = PV.createInstancedMesh(gl, buildLeafScatterGeo(), 14000);
       this.spiderLilies = PV.createInstancedMesh(gl, buildSpiderLilyGeo(), 22000);
       this.snowTwigs = PV.createInstancedMesh(gl, buildSnowDryGrassGeo(), 22000);
-      this._segCache = new Map();
-      this._lastOriginResets = -1;
-      this._lastTrack = null;
-      this._lastUploadSig = '';
+      this._segCache = new WeakMap();
+      this._instanceWindow = new PV.InstanceWindow(this.tufts.maxInstances);
+      this._cover = [
+        [this.tufts, 'tA', 'tB', GRASS_RANGE],
+        [this.flowers, 'fA', 'fB', FLORA_RANGE],
+        [this.ferns, 'fnA', 'fnB', FLORA_RANGE],
+        [this.fallenLeaves, 'lfA', 'lfB', FLORA_RANGE],
+        [this.spiderLilies, 'slA', 'slB', FLORA_RANGE],
+        [this.snowTwigs, 'stA', 'stB', FLORA_RANGE],
+      ];
+      this._nearMask = -1;
       this._initShaders();
     }
 
@@ -306,18 +323,17 @@
             return;
           }
           float dist = length(aInstA.xyz - uCamPos);
-          // Zero-Loss Far Vegetation Extension: continuous grass carpet out to 215m with stochastic far thinning + width compensation!
-          float farKeep = smoothstep(215.0, 145.0, dist);
-          float thinProb = mix(1.0, 0.42, smoothstep(98.0, 215.0, dist));
-          float thinKeep = (dist < 98.0) ? 1.0 : step(fract(aInstB.x * 7.13 + aInstB.w * 3.17), thinProb);
-          if (farKeep * thinKeep < 0.02) {
+          // Stagger the fade by tuft so there's no moving line across the bank.
+          float fadeEnd = ${GRASS_RANGE}.0 - 40.0 * fract(aInstB.x * 7.13 + aInstB.w * 3.17);
+          float farKeep = 1.0 - smoothstep(fadeEnd - 40.0, fadeEnd, dist);
+          if (farKeep < 0.02) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
           }
 
           float cy = cos(aInstB.x), sy = sin(aInstB.x);
           float t = aCol.x;
-          float farWidthComp = 1.0 + smoothstep(65.0, 195.0, dist) * 0.85;
+          float farWidthComp = 1.0 + smoothstep(55.0, 145.0, dist) * 0.60;
           float easePop = 1.0 - pow(1.0 - farKeep, 3.0);
           vec3 p = vec3(aPos.x * aInstB.y * farWidthComp, aPos.y * aInstA.w * easePop, aPos.z * aInstB.y * farWidthComp);
           float wind = sin(uTime * 2.4 + aInstA.x * 0.24 + aInstA.z * 0.21) * 0.11 * t * t;
@@ -401,8 +417,8 @@
             return;
           }
           float dist = length(aInstA.xyz - uCamPos);
-          float farKeep = smoothstep(172.0, 118.0, dist);
-          float thinKeep = (dist < 88.0) ? 1.0 : step(fract(aInstB.x * 5.71), mix(1.0, 0.50, smoothstep(88.0, 172.0, dist)));
+          float farKeep = 1.0 - smoothstep(118.0, ${FLORA_RANGE}.0, dist);
+          float thinKeep = (dist < 88.0) ? 1.0 : step(fract(aInstB.x * 5.71), mix(1.0, 0.50, smoothstep(88.0, ${FLORA_RANGE}.0, dist)));
           if (farKeep * thinKeep < 0.02) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
@@ -437,7 +453,7 @@
       `);
     }
 
-    _buildSegSlices(track, seg) {
+    _buildSegSlices(track, seg, density = 1) {
       const RW = PV.TRACK_CFG.ROAD_HALF_W;
       const tA = [], tB = [], fA = [], fB = [], fnA = [], fnB = [], lfA = [], lfB = [], slA = [], slB = [], stA = [], stB = [];
       if (seg.surfMode !== 0) {
@@ -457,6 +473,10 @@
       const vp = seg.vegPreset || { shrubMul: 1.0, flowerMul: 1.0 };
       const ecoF = ((seg.ecoRecipe && seg.ecoRecipe.flowerDrift) ? seg.ecoRecipe.flowerDrift : 1.0) * (seg.landform === 'plain_meadow' ? 1.25 : 1.0);
       const grassStep = (isSparseBiome ? 1.15 : 0.62) / Math.max(0.70, Math.min(1.25, vp.shrubMul || 1.0));
+      // Keep four of the six roadside samples, but only three of the eight
+      // hillside samples. Snow already has just one on the hillside.
+      const vergeBudget = 4 * density;
+      const bankBudget = (isSparseBiome ? 1 : 3) * density;
       // Helper: reject steep cliff/bridge-gorge drop-offs so ZERO grass/flowers/twigs float in bridge transition voids!
       const isVoidOrDrop = (sPos, spObj, latVal, gyVal) => {
         const nearBridgeEnd = (seg.nextIsBridge && sPos > seg.sEnd - 22.0) || (seg.prevSurfMode === 1 && sPos < seg.sStart + 22.0);
@@ -467,7 +487,7 @@
           if (Math.abs(gyVal - gyA) > 2.2 || Math.abs(gyVal - gyB) > 2.2) return true;
         }
         if (Math.abs(latVal) > RW + 3.5) {
-          const gyIn = track.sampleGroundY(sPos, latVal - Math.sign(latVal) * 2.5);
+          const gyIn = track.sampleGroundY(sPos, latVal - Math.sign(latVal) * 2.5, spObj);
           if (Math.abs(gyVal - gyIn) > 3.6) return true;
         }
         return false;
@@ -477,21 +497,25 @@
         const sp = track.sampleAtS(s);
         if (!sp) continue;
         for (const side of [-1, 1]) {
-          const kMax = isSparseBiome ? 7 : 14;
-          for (let k = 0; k < kMax; k++) {
+          const rowSeed = seedBase + s * 17.9 + side * 53;
+          const vergeCount = rowCount(vergeBudget, rowSeed);
+          const bankCount = rowCount(bankBudget, rowSeed + 79);
+          for (let i = 0; i < vergeCount + bankCount; i++) {
+            // Preserve the original random seeds for the surviving tufts.
+            const k = i < vergeCount ? i : 6 + i - vergeCount;
             const h1 = hash(seedBase + s * 7.3 + side * 41 + k * 19.1);
-            const h2 = hash(seedBase + s * 13.1 + side * 23 + k * 37.7);
-            const h3 = hash(seedBase + s * 5.9 + side * 67 + k * 11.3);
+            if (isSparseBiome && h1 < 0.48) continue;
             const latOffset = k < 6 ? (-0.06 + h1 * 2.85) : (2.6 + Math.pow(h1, 1.08) * 18.0);
             const lat = side * (RW + latOffset);
-            const effLat = track.mapLat ? track.mapLat(sp, lat) : lat;
-            const wx = sp.pos[0] + sp.right[0] * effLat;
-            const wz = sp.pos[2] + sp.right[2] * effLat;
-            const gy = track.sampleGroundY(s, lat);
+            const gy = track.sampleGroundY(s, lat, sp);
             if (isVoidOrDrop(s, sp, lat, gy)) continue;
             if (seg.hasLake && side === valleySide && gy < (seg.lakeY !== undefined ? seg.lakeY + 0.45 : sp.pos[1] - 1.2)) continue;
             if (seg.hasCloudSea && side === valleySide && gy < sp.pos[1] - 2.6) continue;
-            if (tid === 1 && h1 < 0.48) continue;
+            const effLat = track.mapLat ? track.mapLat(sp, lat) : lat;
+            const wx = sp.pos[0] + sp.right[0] * effLat;
+            const wz = sp.pos[2] + sp.right[2] * effLat;
+            const h2 = hash(seedBase + s * 13.1 + side * 23 + k * 37.7);
+            const h3 = hash(seedBase + s * 5.9 + side * 67 + k * 11.3);
             const nearRoadClamp = latOffset < 1.6 ? 0.76 : 1.0;
             const scaleY = (h3 >= 0.86 ? (0.60 + h2 * 0.24) : (h3 >= 0.42 ? (0.35 + h2 * 0.22) : (0.16 + h2 * 0.18))) * nearRoadClamp;
             const scaleXZ = (h3 >= 0.86 ? (0.95 + h1 * 0.42) : (0.90 + h1 * 0.48));
@@ -509,14 +533,15 @@
           if (!sp) continue;
           for (const side of [-1, 1]) {
             if (side === valleySide && (seg.hasLake || seg.hasCloudSea)) continue;
-            for (let k = 0; k < (tid === 4 ? 2 : 5); k++) {
+            const count = rowCount((tid === 4 ? 2 : 5) * density, seedBase + s * 17.3 + side * 59);
+            for (let k = 0; k < count; k++) {
               const h = hash(seedBase + s * 5.3 + side * 31 + k * 47.1);
               const h2 = hash(seedBase + s * 9.1 + side * 17 + k * 29.3);
               const extraFlower = (seg.type === 'flower_valley' || seg.type === 'village_pass' || seg.type === 'straight' || seg.type === 'hairpin');
               if (h < (extraFlower ? 0.01 : 0.06)) continue;
               const lat = side * (RW + (k < 3 ? (0.04 + h * 3.1) : (2.4 + Math.pow(h, 1.15) * 11.5)));
               const effLat = track.mapLat ? track.mapLat(sp, lat) : lat;
-              const gyF = track.sampleGroundY(s, lat);
+              const gyF = track.sampleGroundY(s, lat, sp);
               if (isVoidOrDrop(s, sp, lat, gyF)) continue;
               fA.push(sp.pos[0] + sp.right[0] * effLat, gyF - 0.02, sp.pos[2] + sp.right[2] * effLat, (extraFlower ? 1.14 : 0.98) + h2 * 0.56);
               fB.push(h2 * 6.28, 0, 0, 0);
@@ -532,13 +557,14 @@
           if (!sp) continue;
           for (const side of [-1, 1]) {
             if (side === valleySide && (seg.hasLake || seg.hasCloudSea)) continue;
-            for (let k = 0; k < (tid === 6 ? 4 : 3); k++) {
+            const count = rowCount((tid === 6 ? 4 : 3) * 0.75 * density, seedBase + s * 11.9 + side * 43);
+            for (let k = 0; k < count; k++) {
               const h1 = hash(seedBase + s * 8.9 + side * 59 + k * 33.7);
               const h2 = hash(seedBase + s * 14.3 + side * 17 + k * 61.3);
               if (h1 < 0.12) continue;
               const lat = side * (RW + 0.55 + Math.pow(h1, 1.05) * 12.0);
               const effLat = track.mapLat ? track.mapLat(sp, lat) : lat;
-              const gyFn = track.sampleGroundY(s, lat);
+              const gyFn = track.sampleGroundY(s, lat, sp);
               if (isVoidOrDrop(s, sp, lat, gyFn)) continue;
               fnA.push(sp.pos[0] + sp.right[0] * effLat, gyFn - 0.06, sp.pos[2] + sp.right[2] * effLat, (tid === 6 ? 0.96 : 0.76) + h2 * 0.78);
               fnB.push(h2 * 6.28, 0, 0, 0);
@@ -553,11 +579,12 @@
         if (!sp) continue;
         for (const side of [-1, 1]) {
           if (side === valleySide && (seg.hasLake || seg.hasCloudSea)) continue;
+          if (!rowCount(density, seedBase + s * 13.1 + side * 37)) continue;
           const h1 = hash(seedBase + s * 11.7 + side * 73);
           if (h1 < (tid === 4 ? 0.05 : 0.18)) continue;
           const lat = side * (RW - 0.65 + h1 * 2.8);
           const effLat = track.mapLat ? track.mapLat(sp, lat) : lat;
-          const gyLf = track.sampleGroundY(s, lat);
+          const gyLf = track.sampleGroundY(s, lat, sp);
           if (isVoidOrDrop(s, sp, lat, gyLf)) continue;
           lfA.push(sp.pos[0] + sp.right[0] * effLat, gyLf + 0.01, sp.pos[2] + sp.right[2] * effLat, (tid === 4 ? 1.25 : 0.95) + h1 * 0.85);
           lfB.push(h1 * 6.28, 0, 0, 0);
@@ -570,13 +597,14 @@
           if (!sp) continue;
           for (const side of [-1, 1]) {
             if (side === valleySide && (seg.hasLake || seg.hasCloudSea)) continue;
-            for (let k = 0; k < 4; k++) {
+            const count = rowCount(4 * density, seedBase + s * 9.1 + side * 31);
+            for (let k = 0; k < count; k++) {
               const h1 = hash(seedBase + s * 17.3 + side * 43 + k * 29.1);
               const h2 = hash(seedBase + s * 23.7 + side * 19 + k * 53.3);
               if (h1 < 0.14) continue;
               const lat = side * (RW + 0.12 + Math.pow(h1, 1.15) * 6.8);
               const effLat = track.mapLat ? track.mapLat(sp, lat) : lat;
-              const gySl = track.sampleGroundY(s, lat);
+              const gySl = track.sampleGroundY(s, lat, sp);
               if (isVoidOrDrop(s, sp, lat, gySl)) continue;
               slA.push(sp.pos[0] + sp.right[0] * effLat, gySl - 0.03, sp.pos[2] + sp.right[2] * effLat, 0.92 + h2 * 0.62);
               slB.push(h2 * 6.28318, 0, 0, 0);
@@ -591,13 +619,14 @@
           if (!sp) continue;
           for (const side of [-1, 1]) {
             if (side === valleySide && (seg.hasLake || seg.hasCloudSea)) continue;
-            for (let k = 0; k < 5; k++) {
+            const count = rowCount(4 * density, seedBase + s * 7.9 + side * 29);
+            for (let k = 0; k < count; k++) {
               const h1 = hash(seedBase + s * 13.7 + side * 37 + k * 41.3);
               const h2 = hash(seedBase + s * 29.1 + side * 17 + k * 67.7);
               if (h1 < 0.22) continue;
               const lat = side * (RW + 0.22 + Math.pow(h1, 1.1) * 10.5);
               const effLat = track.mapLat ? track.mapLat(sp, lat) : lat;
-              const gySt = track.sampleGroundY(s, lat);
+              const gySt = track.sampleGroundY(s, lat, sp);
               if (isVoidOrDrop(s, sp, lat, gySt)) continue;
               stA.push(sp.pos[0] + sp.right[0] * effLat, gySt - 0.02, sp.pos[2] + sp.right[2] * effLat, 0.88 + h2 * 0.68);
               stB.push(h2 * 6.28318, 0, 0, 0);
@@ -616,84 +645,54 @@
     }
 
     rebuildFromTrack(track) {
-      // Incremental per-segment cache: prune evicted segments, build ONLY new segments, fast TypedArray.set() merge!
       this._lastTrack = track;
-      const originKey = `${track.originResets || 0}_${track.seed || 0}`;
-      if (this._lastOriginResets !== originKey) {
-        this._segCache.clear();
-        this._lastOriginResets = originKey;
-        this._lastUploadSig = '';
-      }
-      const activeIds = new Set();
-      for (const seg of track.segments) activeIds.add(seg.id);
-      for (const id of this._segCache.keys()) {
-        if (!activeIds.has(id)) this._segCache.delete(id);
-      }
-
-      for (const seg of track.segments) {
-        let sl = this._segCache.get(seg.id);
-        const rev = seg._meshRev || 0;
-        if (!sl || sl._ref !== seg || sl._meshRev !== rev) {
-          sl = this._buildSegSlices(track, seg);
-          sl._ref = seg;
-          sl._meshRev = rev;
-          this._segCache.set(seg.id, sl);
-          this._lastUploadSig = '';
-        }
-      }
-      this._uploadVisibleSegments(track, null);
+      this._nearMask = -1;
     }
 
-    _uploadVisibleSegments(track, camPos) {
-      if (!track || !track.segments) return;
-      // Zero-loss distance window: only upload segments within 255m of camera (grass/flora fade completely by 132m!)
-      const visSegs = [];
-      let sig = `${this._lastOriginResets}`;
-      for (const seg of track.segments) {
-        if (camPos && seg.pts && seg.pts.length) {
-          const mid = seg.pts[seg.pts.length >> 1].pos;
-          const halfR = (seg.len || 228) * 0.56 + 235.0;
-          const dx = mid[0] - camPos[0], dz = mid[2] - camPos[2];
-          if (dx * dx + dz * dz > halfR * halfR) continue;
+    _uploadVisibleSegments(track, camPos, density, view) {
+      let mask = 0;
+      for (let i = 0; i < track.segments.length; i++) {
+        const seg = track.segments[i];
+        const mid = seg.pts[seg.pts.length >> 1].pos;
+        const halfR = (seg.len || 228) * 0.56 + Math.max(GRASS_RANGE, FLORA_RANGE) + 32;
+        const dx = mid[0] - camPos[0], dz = mid[2] - camPos[2];
+        if (dx * dx + dz * dz <= halfR * halfR) mask |= 1 << i;
+      }
+      const dirty = mask !== this._nearMask || density !== this._density;
+      if (!this._instanceWindow.moved(camPos, dirty, view)) return;
+      if (dirty) {
+        this._nearMask = mask;
+        this._density = density;
+        // Build slices only as their segments approach the camera. A mesh
+        // revision also invalidates positions after an origin shift.
+        for (const [mesh] of this._cover) mesh.sourceCount = 0;
+        for (let i = 0; i < track.segments.length; i++) {
+          if (!(mask & (1 << i))) continue;
+          const seg = track.segments[i];
+          let sl = this._segCache.get(seg);
+          if (!sl || sl.rev !== seg._meshRev || sl.density !== density) {
+            sl = this._buildSegSlices(track, seg, density);
+            sl.rev = seg._meshRev;
+            sl.density = density;
+            this._segCache.set(seg, sl);
+          }
+          for (const [mesh, keyA, keyB] of this._cover) {
+            const count = Math.min(mesh.maxInstances - mesh.sourceCount, sl[keyA].length >> 2);
+            if (!count) continue;
+            mesh.dataA.set(sl[keyA].subarray(0, count * 4), mesh.sourceCount * 4);
+            mesh.dataB.set(sl[keyB].subarray(0, count * 4), mesh.sourceCount * 4);
+            mesh.sourceCount += count;
+          }
         }
-        visSegs.push(seg);
-        sig += `_${seg.id}:${seg._meshRev || 0}`;
       }
-      if (sig === this._lastUploadSig) return;
-      this._lastUploadSig = sig;
-
-      let cT = 0, cF = 0, cFn = 0, cLf = 0, cSl = 0, cSt = 0;
-      const copySlice = (mesh, cur, srcA, srcB) => {
-        const avail = mesh.maxInstances - cur;
-        const n = Math.min(avail, srcA.length >> 2);
-        if (n <= 0) return cur;
-        mesh.dataA.set(srcA.subarray(0, n * 4), cur * 4);
-        mesh.dataB.set(srcB.subarray(0, n * 4), cur * 4);
-        return cur + n;
-      };
-
-      for (const seg of visSegs) {
-        const sl = this._segCache.get(seg.id);
-        if (!sl) continue;
-        cT  = copySlice(this.tufts,        cT,  sl.tA,  sl.tB);
-        cF  = copySlice(this.flowers,      cF,  sl.fA,  sl.fB);
-        cFn = copySlice(this.ferns,        cFn, sl.fnA, sl.fnB);
-        cLf = copySlice(this.fallenLeaves, cLf, sl.lfA, sl.lfB);
-        cSl = copySlice(this.spiderLilies, cSl, sl.slA, sl.slB);
-        cSt = copySlice(this.snowTwigs,    cSt, sl.stA, sl.stB);
+      for (const [mesh, , , range] of this._cover) {
+        this._instanceWindow.upload(mesh, mesh.sourceCount, range);
       }
-
-      this.tufts.upload(cT);
-      this.flowers.upload(cF);
-      this.ferns.upload(cFn);
-      this.fallenLeaves.upload(cLf);
-      this.spiderLilies.upload(cSl);
-      this.snowTwigs.upload(cSt);
     }
 
     draw(renderer, time) {
-      if (this._lastTrack && renderer && renderer.camPos) {
-        this._uploadVisibleSegments(this._lastTrack, renderer.camPos);
+      if (this._lastTrack) {
+        this._uploadVisibleSegments(this._lastTrack, renderer.camPos, renderer.quality.grassDensity, renderer.viewMat);
       }
       const gl = this.gl;
       gl.disable(gl.CULL_FACE);
@@ -703,9 +702,8 @@
         gl.useProgram(tp.prog);
         gl.uniformMatrix4fv(tp.u.uViewProj, false, renderer.vpMat);
         renderer.bindSharedPBRUniforms(tp.u, time);
-        const drawCount = Math.floor(this.tufts.instanceCount * renderer.quality.grassDensity);
         gl.bindVertexArray(this.tufts.vao);
-        gl.drawElementsInstanced(gl.TRIANGLES, this.tufts.count, this.tufts.indexType, 0, drawCount);
+        gl.drawElementsInstanced(gl.TRIANGLES, this.tufts.count, this.tufts.indexType, 0, this.tufts.instanceCount);
       }
 
       const hasFlora = (this.flowers.instanceCount + this.ferns.instanceCount + this.fallenLeaves.instanceCount + this.spiderLilies.instanceCount + this.snowTwigs.instanceCount) > 0;
@@ -714,13 +712,10 @@
         gl.useProgram(fp.prog);
         gl.uniformMatrix4fv(fp.u.uViewProj, false, renderer.vpMat);
         renderer.bindSharedPBRUniforms(fp.u, time);
-        const gd = renderer.quality.grassDensity;
         const drawFlora = (mesh) => {
           if (mesh.instanceCount <= 0) return;
-          const cnt = Math.floor(mesh.instanceCount * gd);
-          if (cnt <= 0) return;
           gl.bindVertexArray(mesh.vao);
-          gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, cnt);
+          gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, mesh.instanceCount);
         };
         drawFlora(this.flowers);
         drawFlora(this.ferns);

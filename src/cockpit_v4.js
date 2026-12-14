@@ -1210,10 +1210,12 @@
       this._v4AlignMat = PV.M4.create();
       PV.M4.fromTRS(this._v4AlignMat, [0, PV.COCKPIT_V4_ALIGN.yOff, PV.COCKPIT_V4_ALIGN.zOff], Math.PI, 0, 0, 1, 1, 1);
       this._rootMat = PV.M4.create();
+      this._clipFromLocal = PV.M4.create();
       this._tmpA = PV.M4.create();
       this._tmpB = PV.M4.create();
       this._subMat = PV.M4.create();
-      this._dashFrame = 0;
+      this._lastDrawTime = 0;
+      this._lastDashTick = -1;
       this._lastGear = '4';
       this._shiftPulse = 0.0;
       this._hbPull = 0.0;
@@ -1230,7 +1232,7 @@
         layout(location=1) in vec3 aNrm;
         layout(location=2) in vec2 aUv;
         layout(location=3) in vec3 aAttr;
-        uniform mat4 uViewProj;
+        uniform mat4 uClipFromLocal;
         uniform mat4 uModel;
         out vec3 vWorldPos;
         out vec3 vLocalPos;
@@ -1244,7 +1246,7 @@
           vNrm = normalize(mat3(uModel) * aNrm);
           vUv = aUv;
           vMatId = aAttr.x;
-          gl_Position = uViewProj * wp;
+          gl_Position = uClipFromLocal * vec4(aPos, 1.0);
         }
       `, `#version 300 es
         precision highp float;
@@ -1354,7 +1356,7 @@
         layout(location=1) in vec3 aNrm;
         layout(location=2) in vec2 aUv;
         layout(location=3) in vec3 aAttr;
-        uniform mat4 uViewProj;
+        uniform mat4 uClipFromLocal;
         uniform mat4 uModel;
         out vec3 vWorldPos;
         out vec3 vNrm;
@@ -1368,7 +1370,7 @@
           vUv = aUv;
           vEmissive = aAttr.x;
           vAlphaCut = aAttr.y;
-          gl_Position = uViewProj * wp;
+          gl_Position = uClipFromLocal * vec4(aPos, 1.0);
         }
       `, `#version 300 es
         precision highp float;
@@ -1469,7 +1471,7 @@
 
         const gl = this.gl;
         gl.bindTexture(gl.TEXTURE_2D, this.dashTex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.dashCanvas);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.dashCanvas);
       }
       const og = this.oledCtx;
       if (og) {
@@ -1477,11 +1479,22 @@
         og.fillStyle = boosting ? '#fb923c' : '#38bdf8';
         og.font = '900 26px Consolas, monospace'; og.textAlign = 'center'; og.textBaseline = 'middle';
         const rpmK = (1.6 + rpmNorm * 6.4).toFixed(1);
-        og.fillText(`G${gear} ${rpmK}K`, 64, 25);
+        og.fillText(`${gear === 'R' ? gear : 'G' + gear} ${rpmK}K`, 64, 25);
         const gl = this.gl;
         gl.bindTexture(gl.TEXTURE_2D, this.oledTex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.oledCanvas);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.oledCanvas);
       }
+    }
+
+    _bindModel(renderer, uniforms, model) {
+      // Cancel the world translation before projecting sub-millimeter details.
+      // The mirror sits just 0.3 mm above its backing. Rounding each vertex to
+      // world coordinates first can reverse their depth order far from the origin.
+      const clip = this._clipFromLocal;
+      PV.M4.multiply(clip, renderer.viewMat, model);
+      PV.M4.multiply(clip, renderer.projMat, clip);
+      this.gl.uniformMatrix4fv(uniforms.uClipFromLocal, false, clip);
+      this.gl.uniformMatrix4fv(uniforms.uModel, false, model);
     }
 
     draw(renderer, car, time, sectorCount) {
@@ -1491,15 +1504,20 @@
       const kmh = Math.round(dtInfo.kmh);
       const gear = dtInfo.gearLabel;
       const rpmNorm = dtInfo.rpmNorm;
+      const dt = Math.max(0, time - this._lastDrawTime);
+      this._lastDrawTime = time;
       if (gear !== this._lastGear) { this._lastGear = gear; this._shiftPulse = 1.0; }
-      this._shiftPulse *= 0.86;
+      else this._shiftPulse *= Math.exp(-9.05 * dt);
       const hbTarget = (car.isBraking || Math.abs(car.driftAngle || 0) > 0.24) ? 0.28 : 0.0;
-      this._hbPull += (hbTarget - this._hbPull) * 0.22;
+      this._hbPull += (hbTarget - this._hbPull) * (1 - Math.exp(-14.9 * dt));
 
       // Dirty-checked telemetry upload (zero redundant 1024x512 canvas redraws when unchanged!)
-      const dirty = (this._lastKmh !== kmh) || (this._lastGearTex !== gear) || (Math.abs((this._lastRpmTex || 0) - rpmNorm) > 0.02) || (Math.floor((time || 0) * 5) !== this._lastTimeTick);
-      if (dirty && (this._dashFrame++ % 3) === 0) {
-        this._lastKmh = kmh; this._lastGearTex = gear; this._lastRpmTex = rpmNorm; this._lastTimeTick = Math.floor((time || 0) * 5);
+      const tick = Math.floor(time * 20);
+      const dirty = this._lastKmh !== kmh || Math.abs(this._lastRpmTex - rpmNorm) > 0.02 ||
+        Math.floor(tick / 4) !== Math.floor(this._lastDashTick / 4);
+      if (this._lastGearTex !== gear || this._lastBoost !== car.boosting || (dirty && tick !== this._lastDashTick)) {
+        this._lastKmh = kmh; this._lastGearTex = gear; this._lastRpmTex = rpmNorm;
+        this._lastBoost = car.boosting; this._lastDashTick = tick;
         this.updateTelemetry(rpmNorm, gear, kmh, !!car.boosting, time, sectorCount);
       }
 
@@ -1510,42 +1528,40 @@
       gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
       const sp = this.solidProg;
       gl.useProgram(sp.prog);
-      gl.uniformMatrix4fv(sp.u.uViewProj, false, renderer.vpMat);
       renderer.bindSharedPBRUniforms(sp.u, time);
 
       // Static cockpit shell/dash/console/rollcage/doors/pedals/extinguisher
-      gl.uniformMatrix4fv(sp.u.uModel, false, this._rootMat);
+      this._bindModel(renderer, sp.u, this._rootMat);
       gl.bindVertexArray(this.staticMesh.vao);
       gl.drawElements(gl.TRIANGLES, this.staticMesh.count, this.staticMesh.indexType, 0);
 
-      // Animated APEX-R Steering Wheel (pivot at wheelCenter, tilted by wheelTiltX, rotated around Z by steerInput)
-      const steerRad = -(car.steerInput || 0) * 1.65;
+      // Animated APEX-R Steering Wheel (pivot at wheelCenter, tilted by wheelTiltX, rotated around Z with the front wheels)
+      const steerRad = -car.steeringWheel;
       PV.M4.fromTRS(this._tmpA, C.wheelCenter, 0, C.wheelTiltX, 0, 1, 1, 1);
       PV.M4.fromTRS(this._tmpB, [0, 0, 0], 0, 0, steerRad, 1, 1, 1);
       PV.M4.multiply(this._subMat, this._tmpA, this._tmpB);
       PV.M4.multiply(this._tmpA, this._rootMat, this._subMat);
-      gl.uniformMatrix4fv(sp.u.uModel, false, this._tmpA);
+      this._bindModel(renderer, sp.u, this._tmpA);
       gl.bindVertexArray(this.wheelSolidMesh.vao);
       gl.drawElements(gl.TRIANGLES, this.wheelSolidMesh.count, this.wheelSolidMesh.indexType, 0);
 
       // Animated Sequential Shifter Lever
       PV.M4.fromTRS(this._subMat, [C.shifterPos[0], C.tunnelTopY + 0.032, C.shifterPos[2]], 0, 0.08 + this._shiftPulse * 0.14, -0.05, 1, 1, 1);
       PV.M4.multiply(this._tmpB, this._rootMat, this._subMat);
-      gl.uniformMatrix4fv(sp.u.uModel, false, this._tmpB);
+      this._bindModel(renderer, sp.u, this._tmpB);
       gl.bindVertexArray(this.shifterMesh.vao);
       gl.drawElements(gl.TRIANGLES, this.shifterMesh.count, this.shifterMesh.indexType, 0);
 
       // Animated Hydraulic Handbrake Lever
       PV.M4.fromTRS(this._subMat, [C.handbrakePos[0], C.tunnelTopY + 0.054, C.handbrakePos[2] + 0.005], 0, 0.14 + this._hbPull, 0, 1, 1, 1);
       PV.M4.multiply(this._tmpB, this._rootMat, this._subMat);
-      gl.uniformMatrix4fv(sp.u.uModel, false, this._tmpB);
+      this._bindModel(renderer, sp.u, this._tmpB);
       gl.bindVertexArray(this.handbrakeMesh.vao);
       gl.drawElements(gl.TRIANGLES, this.handbrakeMesh.count, this.handbrakeMesh.indexType, 0);
 
       // 2. Textured Screens & Motorsport Decals Pass (LCD, Tablet, Gauge, Plaques, Wheel Buttons & OLED)
       const dp = this.decalProg;
       gl.useProgram(dp.prog);
-      gl.uniformMatrix4fv(dp.u.uViewProj, false, renderer.vpMat);
       renderer.bindSharedPBRUniforms(dp.u, time);
       gl.enable(gl.BLEND);
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
@@ -1554,7 +1570,7 @@
       gl.polygonOffset(-1.5, -2.0);
 
       // Static console/tablet/gauge/mirror/cage decals
-      gl.uniformMatrix4fv(dp.u.uModel, false, this._rootMat);
+      this._bindModel(renderer, dp.u, this._rootMat);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.consoleAtlasTex); gl.uniform1i(dp.u.uTex, 0);
       gl.bindVertexArray(this.consoleDecalsMesh.vao);
       gl.drawElements(gl.TRIANGLES, this.consoleDecalsMesh.count, this.consoleDecalsMesh.indexType, 0);
@@ -1565,7 +1581,7 @@
       gl.drawElements(gl.TRIANGLES, this.dashLcdMesh.count, this.dashLcdMesh.indexType, 0);
 
       // Steering Wheel APEX-R logo + 8 glowing backlit buttons + Live OLED (using wheel world matrix _tmpA!)
-      gl.uniformMatrix4fv(dp.u.uModel, false, this._tmpA);
+      this._bindModel(renderer, dp.u, this._tmpA);
       gl.bindTexture(gl.TEXTURE_2D, this.wheelAtlasTex);
       gl.bindVertexArray(this.wheelDecalMesh.vao);
       gl.drawElements(gl.TRIANGLES, this.wheelDecalMesh.count, this.wheelDecalMesh.indexType, 0);
@@ -1577,7 +1593,7 @@
 
       // 3. Translucent Polycarbonate Left Sliding Window Pane
       gl.useProgram(sp.prog);
-      gl.uniformMatrix4fv(sp.u.uModel, false, this._rootMat);
+      this._bindModel(renderer, sp.u, this._rootMat);
       gl.depthMask(false); gl.disable(gl.CULL_FACE);
       gl.bindVertexArray(this.glassMesh.vao);
       gl.drawElements(gl.TRIANGLES, this.glassMesh.count, this.glassMesh.indexType, 0);

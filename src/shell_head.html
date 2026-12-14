@@ -66,6 +66,14 @@
     max-width: 100%;
   }
   .drift-box > * { transform: skewX(10deg); }
+  .weather-readout {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px;
+    background: #0b0d11; color: #f5f3ee; border-left: 3px solid #ff6b18;
+    transform: skewX(-10deg); font-size: 10px; font-weight: 900; letter-spacing: 0.4px;
+    white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
+  #roadWetness { color: #81ddfa; padding-left: 6px; border-left: 1px solid #555f6d; }
+  @media (max-width: 680px) { .weather-readout { font-size: 9px; letter-spacing: 0; } }
   .drift-label { font-size: 11px; font-weight: 900; letter-spacing: 1.4px; color: #d5d2ca; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
   .drift-star { color: #ff6b18; display: inline-flex; align-items: center; }
   .drift-val { font-size: 36px; font-weight: 900; font-style: italic; line-height: 0.96; letter-spacing: -1px; color: #ffffff; margin-top: 2px; font-variant-numeric: tabular-nums; }
@@ -363,6 +371,7 @@
   .speed-num { font-size: 44px; font-weight: 900; font-style: italic; line-height: 0.90; letter-spacing: -1.5px; color: #ffffff; font-variant-numeric: tabular-nums; }
   .speed-unit { font-size: 12.5px; font-weight: 900; font-style: italic; color: #ff6b18; }
   .speed-lbl { font-size: 10px; font-weight: 900; letter-spacing: 1.8px; color: #aeb6c0; margin-top: 2px; white-space: nowrap; }
+  .speed-lbl.reverse { color: #ffac43; }
 
   .br-wrap { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
   .hints { display: flex; align-items: center; gap: 8px; font-size: 10px; font-weight: 900; letter-spacing: 0.7px; color: #f5f3ee; text-shadow: 1.5px 1.5px 0 #0b0d11; white-space: nowrap; }
@@ -851,6 +860,9 @@
       <div class="drift-val" id="driftVal">0</div>
       <div class="drift-sub" id="driftSub">STAGE READY x1.0</div>
     </div>
+    <div class="weather-readout">
+      <span id="weatherStatus"></span><span id="roadWetness"></span>
+    </div>
     <div id="eventToast" data-tone="orange" aria-live="polite">
       <span id="eventToastTag">APEX CLIP</span>
       <span id="eventToastPts">+350</span>
@@ -1026,7 +1038,6 @@
       <div class="br-row">
         <button class="tiny-btn" id="camBtn" title="Camera View [V]">CHASE</button>
         <button class="tiny-btn" id="timeBtn" title="Time of Day [C]">NOON</button>
-        <button class="tiny-btn" id="weatherBtn" title="Weather [T]">RAIN</button>
         <button class="tiny-btn" id="filterBtn" title="Color Filter [F]">CINEMA</button>
         <button class="tiny-btn" id="muteBtn" title="Audio [M]" data-muted="0" aria-label="Audio">
           <svg class="ico-svg sm ico-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square">
@@ -1371,15 +1382,8 @@
             <button class="mg-toggle on" id="optMobileAutoGas">ON</button>
           </div>
           <div class="mg-row full">
-            <span class="mg-lbl" id="lblOptWeather">WEATHER</span>
-            <div class="mg-seg" id="optWeatherSeg">
-              <button class="mg-seg-btn on" data-weather="overcast">RAIN</button>
-              <button class="mg-seg-btn" data-weather="drizzle">DRIZZLE</button>
-              <button class="mg-seg-btn" data-weather="downpour">STORM</button>
-              <button class="mg-seg-btn" data-weather="mist">MIST</button>
-              <button class="mg-seg-btn" data-weather="clear">CLEAR</button>
-              <button class="mg-seg-btn" data-weather="goldmist">GOLDMIST</button>
-            </div>
+            <span class="mg-lbl" id="lblOptWeather">AUTO WEATHER</span>
+            <span class="mg-val" id="optWeatherValue"></span>
           </div>
           <div class="mg-row full">
             <span class="mg-lbl" id="lblOptTime">TIME OF DAY</span>

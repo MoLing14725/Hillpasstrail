@@ -22,6 +22,8 @@
       boostReady: 'MAX 就绪',
       mapTitle: '山道拉力赛段',
       speed: '时速',
+      reverse: 'R · 倒车',
+      reverseHint: '长按 {key} 倒车',
       hintDrift: '手刹漂移',
       hintBoost: '氮气',
       hintRadio: '电台',
@@ -48,7 +50,7 @@
         newStage: '生成新赛道', newStageSub: '切换全新随机山道地形种子',
         gfxTitle: '画面渲染与后期管线', gfxDesc: '实时调节 WebGL2 画质预设与各项细节开关',
         audTitle: '空间声浪与英文领航路书', audDesc: '低频水平对置浑厚声浪 • 场景平滑过渡 • 纯英文路书',
-        drvTitle: '驾驶视角、HUD 与赛段氛围', drvDesc: '自定义视野、惯性HUD、屏幕路书指向与天气时段',
+        drvTitle: '驾驶视角、HUD 与赛段氛围', drvDesc: '调整视野、惯性 HUD、路书和时段，查看自动天气',
         langTitle: '界面显示语言', langDesc: '实时切换全界面与赛段名称（领航语音统一为纯英文）',
         langVoiceNote: '领航语音规范：已移除冗余多语语音包，统一采用标准纯英文 (EN-US) STAGE 拉力路书播报',
         optDpr: '渲染倍率', optShadow: '阴影贴图精度', optSsr: '湿滑路面 SSR 反射', optKuw: '三渲二油画笔触',
@@ -58,14 +60,14 @@
         spatialToggle: '空间混响与车厢隔音', optPaceVoice: '英文路书语音播报', optCallTiming: '路书提前量',
         optCam: '驾驶视角', optFov: '视野范围 (FOV)', optPaceHud: '屏幕极简路书指向', optHudSway: 'HUD 惯性微晃', optShowFps: '帧率常驻显示',
         optGameMode: '游戏模式', modeStage: '赛段竞速', modeCruise: '自由巡航', optMobileCtrl: '手机触控模式', optMobileAutoGas: '触控自动油门',
-        optWeather: '实时天气', optTime: '时段光照',
+        optWeather: '自动天气', roadWetness: '路面湿度', optTime: '时段光照',
         timing: { early: '提前', normal: '标准', late: '紧凑' },
         on: '开启', off: '关闭',
         footResume: '继续驾驶', footTabs: '切换分页', footMute: '静音', footView: '视角',
         footStatus: 'WEBGL2 三渲二×写实拉力引擎 // V7',
         space: { outdoor: '户外山谷', bridge: '跨谷大桥', tunnel: '山体隧道' },
         mic: { chase: '车外麦克风', cockpit: '车内驾驶舱' },
-        surf: { gravel: '湿滑碎石', snow: '高海拔雪坡', bridge: '桥面伸缩缝', tunnel: '隧道湿沥青', mud: '涉水泥浆' },
+        surf: { gravel: '碎石路', snow: '高海拔雪坡', bridge: '桥面伸缩缝', tunnel: '隧道沥青', mud: '涉水泥浆' },
         spaceLbl: '声学空间', micLbl: '拾音位置', surfLbl: '路面反馈', bassLbl: '低频增益',
       },
       segments: {
@@ -95,6 +97,8 @@
       boostReady: 'MAX READY',
       mapTitle: 'Hill Pass Trail',
       speed: 'SPEED',
+      reverse: 'R · REVERSE',
+      reverseHint: 'HOLD {key} · REV',
       hintDrift: 'DRIFT',
       hintBoost: 'BOOST',
       hintRadio: 'RADIO',
@@ -131,14 +135,14 @@
         spatialToggle: 'SPATIAL REVERB & CABIN', optPaceVoice: 'ENGLISH PACE NOTES', optCallTiming: 'PACE CALL TIMING',
         optCam: 'CAMERA VIEW', optFov: 'FIELD OF VIEW', optPaceHud: 'ON-SCREEN PACE BANNER', optHudSway: 'HUD INERTIAL SWAY', optShowFps: 'SHOW FPS COUNTER',
         optGameMode: 'GAME MODE', modeStage: 'RALLY STAGE', modeCruise: 'FREE CRUISE', optMobileCtrl: 'MOBILE TOUCH UI', optMobileAutoGas: 'TOUCH AUTO-GAS',
-        optWeather: 'WEATHER', optTime: 'TIME OF DAY',
+        optWeather: 'AUTO WEATHER', roadWetness: 'WETNESS', optTime: 'TIME OF DAY',
         timing: { early: 'EARLY', normal: 'NORMAL', late: 'LATE' },
         on: 'ON', off: 'OFF',
         footResume: 'RESUME', footTabs: 'TABS', footMute: 'MUTE', footView: 'CAMERA',
         footStatus: 'WEBGL2 CEL×REALISTIC RALLY ENGINE // V7',
         space: { outdoor: 'OUTDOOR VALLEY', bridge: 'GORGE BRIDGE', tunnel: 'MOUNTAIN TUNNEL' },
         mic: { chase: 'EXTERIOR CHASE', cockpit: 'INTERIOR CABIN' },
-        surf: { gravel: 'WET GRAVEL', snow: 'ALPINE SNOW', bridge: 'BRIDGE JOINTS', tunnel: 'TUNNEL ASPHALT', mud: 'WATER SPLASH' },
+        surf: { gravel: 'GRAVEL', snow: 'ALPINE SNOW', bridge: 'BRIDGE JOINTS', tunnel: 'TUNNEL ASPHALT', mud: 'WATER SPLASH' },
         spaceLbl: 'SPACE', micLbl: 'MIC', surfLbl: 'SURFACE', bassLbl: 'LOW-END',
       },
       segments: {},
@@ -156,6 +160,8 @@
       boostReady: 'MAX 準備完了',
       mapTitle: 'ヒルパス峠',
       speed: '速度',
+      reverse: 'R · 後退',
+      reverseHint: '{key} 長押しで後退',
       hintDrift: 'ドリフト',
       hintBoost: 'ブースト',
       hintRadio: 'ラジオ',
@@ -192,14 +198,14 @@
         spatialToggle: '空間残響＆車内遮音', optPaceVoice: '英語ペースノート音声', optCallTiming: 'コールタイミング',
         optCam: 'カメラ視点', optFov: '視野角 (FOV)', optPaceHud: '画面ペースノート表示', optHudSway: 'HUD 慣性揺れ', optShowFps: 'FPS 常時表示',
         optGameMode: 'ゲームモード', modeStage: 'ラリー競技', modeCruise: 'フリー走行', optMobileCtrl: 'モバイル操作UI', optMobileAutoGas: 'オートアクセル',
-        optWeather: '天候', optTime: '時間帯',
+        optWeather: '自動天候', roadWetness: '路面水分', optTime: '時間帯',
         timing: { early: '早め', normal: '標準', late: '直前' },
         on: 'オン', off: 'オフ',
         footResume: '再開', footTabs: 'タブ切替', footMute: 'ミュート', footView: '視点',
         footStatus: 'WEBGL2 トゥーン×リアル ラリーエンジン // V7',
         space: { outdoor: '屋外山岳', bridge: '渓谷橋梁', tunnel: '山岳トンネル' },
         mic: { chase: '車外マイク', cockpit: '車内コックピット' },
-        surf: { gravel: '湿潤グラベル', snow: '雪道・氷雪', bridge: '橋梁ジョイント', tunnel: 'トンネル舗装', mud: '水たまり飛沫' },
+        surf: { gravel: 'グラベル', snow: '雪道・氷雪', bridge: '橋梁ジョイント', tunnel: 'トンネル舗装', mud: '水たまり飛沫' },
         spaceLbl: '空間', micLbl: 'マイク', surfLbl: '路面', bassLbl: '低音ブースト',
       },
       segments: {
@@ -603,6 +609,7 @@
       if (this._speechWatchdog) { clearTimeout(this._speechWatchdog); this._speechWatchdog = null; }
       this._speechBusy = false;
       this._currentUtterance = null;
+      if (this._onSpeechState) this._onSpeechState(false);
       if (window.speechSynthesis) {
         try { window.speechSynthesis.cancel(); } catch (_) {}
       }
@@ -996,7 +1003,7 @@
       const dtInfo = PV.getDrivetrainTelemetry ? PV.getDrivetrainTelemetry(car, this._dtReuse) : null;
       const kmh = dtInfo ? dtInfo.kmh : (car.speed || 0) * 3.6;
       const spN = Math.min(1.0, (car.speed || 0) / 38.0);
-      const gear = dtInfo ? Math.max(1, dtInfo.gear) : (kmh < 6 ? 1 : Math.min(6, 1 + Math.floor(kmh / 28)));
+      const gear = dtInfo ? (dtInfo.gear || 1) : (kmh < 6 ? 1 : Math.min(6, 1 + Math.floor(kmh / 28)));
       const inGearFrac = dtInfo ? dtInfo.rpmNorm : Math.max(0.14, Math.min(0.98, ((kmh % 28) / 28) * 0.56 + (kmh / 175) * 0.44));
       const rpm = dtInfo ? dtInfo.rpm : (1450 + inGearFrac * 5850);
       const tunnel = env ? (env.tunnel || 0) : 0;
@@ -1192,7 +1199,6 @@
       this._lastScanS = -999;
       this._lastScanSpeed = 0;
       this._lastSpokenTime = -99;
-      this._stopTimer = 0;
       this._spokenCount = 0;
       this._lastSpokenPhrase = '';
       this._prevSpeedMs = 0;
@@ -1239,7 +1245,6 @@
       this._lastScanS = -999;
       this._lastScanSpeed = 0;
       this._lastSpokenTime = -99;
-      this._stopTimer = 0;
       this._spokenCount = 0;
       this._lastSpokenPhrase = '';
       this._prevSpeedMs = 0;
@@ -1260,10 +1265,11 @@
       for (let s = startS; s <= endS; s += step) {
         const sp = track.sampleAtS(s);
         if (!sp) break;
-        const tf = track.tunnelFactor ? track.tunnelFactor(s) : 0;
-        const bf = track.bridgeFactor ? track.bridgeFactor(s) : 0;
-        const wet = (sp.seg && sp.seg.surfMode === 0) ? (sp.seg.wet || 0) : 0;
-        pts.push({ s, yaw: sp.yaw || 0, pitch: sp.pitch || 0, tf, bf, wet });
+        const tf = track.tunnelFactor ? track.tunnelFactor(s, sp.seg) : 0;
+        const bf = track.bridgeFactor ? track.bridgeFactor(s, sp.seg) : 0;
+        const wet = sp.seg?.type === 'water_crossing' ? 1 :
+          (sp.seg?.surfMode === 0 ? sp.seg.wet * PV.LIGHT.wetness : 0);
+        pts.push({ s, yaw: sp.yaw || 0, pitch: sp.pitch || 0, bends: sp.seg?.bends, tf, bf, wet });
       }
       if (pts.length < 8) return [];
 
@@ -1323,21 +1329,27 @@
           if (j > 0 && pts[j - 1].pitch > 0.042 && pts[j].pitch < -0.012) crestFlag = true;
           j++;
         }
-        const len = Math.max(step, (j - i) * step);
+        // The scan window can see only part of a long turn. Keep its grade and
+        // apex fixed as the car approaches and the window moves along the arc.
+        const peak = pts[peakIdx];
+        const bend = peak.bends?.find(b => peak.s >= b.sStart - step && peak.s <= b.sEnd + step);
+        const len = bend ? bend.sEnd - bend.sStart : Math.max(step, (j - i) * step);
         const mid = Math.floor((i + j) * 0.5);
         for (let m = i; m < mid; m++) firstHalfK = Math.max(firstHalfK, Math.abs(curv[m]));
         for (let m = mid; m < j; m++) secondHalfK = Math.max(secondHalfK, Math.abs(curv[m]));
 
         // Classify corner on authentic 1-6 + Hairpin scale with safe entry speeds (m/s)
-        const metric = Math.max(sumYaw, peakK * 36.0);
+        const metric = bend ? Math.abs(bend.angle) : Math.max(sumYaw, peakK * 36.0);
         if (metric > 0.095) {
           // RH Y-up: positive dyaw/ds turns LEFT, negative dyaw/ds turns RIGHT
           const dir = sign > 0 ? 'LEFT' : 'RIGHT';
           const dirWord = sign > 0 ? 'left' : 'right';
           const dirCode = sign > 0 ? 'L' : 'R';
           let grade = 6, vSafe = 49.0, sev = 'fast', icon = `fast_${dirCode}`, call = `6 ${dir}`, shortCall = `6${dirCode}`, phraseCore = `six ${dirWord}`, prio = 1;
-          if (metric > 1.05 || peakK > 0.032) {
+          if (metric > 2.35 || peakK > 0.032) {
             grade = 0; vSafe = 15.5; sev = 'danger'; icon = `hairpin_${dirCode}`; call = `HAIRPIN ${dir}`; shortCall = `HP${dirCode}`; phraseCore = `hairpin ${dirWord}, caution`; prio = 4;
+          } else if (bend && Math.abs(metric - Math.PI / 2) < 0.01) {
+            grade = 1; vSafe = 19.5; sev = 'danger'; icon = `sharp_${dirCode}`; call = `90° ${dir}`; shortCall = `90°${dirCode}`; phraseCore = `square ${dirWord}`; prio = 4;
           } else if (metric > 0.72 || peakK > 0.022) {
             grade = 1; vSafe = 19.5; sev = 'danger'; icon = `sharp_${dirCode}`; call = `1 ${dir}`; shortCall = `1${dirCode}`; phraseCore = `one ${dirWord}, caution`; prio = 4;
           } else if (metric > 0.50 || peakK > 0.015) {
@@ -1351,17 +1363,18 @@
           }
 
           let mod = '';
-          const tightens = secondHalfK > firstHalfK * 1.32 && secondHalfK > 0.006;
-          const opens = firstHalfK > secondHalfK * 1.42 && firstHalfK > 0.008;
-          if (tightens) { mod = 'TIGHTENS'; phraseCore += ', tightens'; vSafe = Math.max(14.0, vSafe - 2.5); }
+          const tightens = !bend && secondHalfK > firstHalfK * 1.32 && secondHalfK > 0.006;
+          const opens = !bend && firstHalfK > secondHalfK * 1.42 && firstHalfK > 0.008;
+          if (bend && peak.bends.length === 2 && bend === peak.bends[0]) { mod = 'S BEND'; }
+          else if (tightens) { mod = 'TIGHTENS'; phraseCore += ', tightens'; vSafe = Math.max(14.0, vSafe - 2.5); }
           else if (crestFlag) { mod = 'OVER CREST'; phraseCore += ', over crest'; vSafe = Math.max(15.0, vSafe - 2.0); }
           else if (len >= 104) { mod = 'LONG'; phraseCore += ', long'; }
           else if (opens) { mod = 'OPENS'; phraseCore += ', opens'; }
           else if (grade <= 1) { mod = 'CAUTION'; }
 
-          const sStart = pts[i].s;
-          const sApex = pts[peakIdx].s;
-          const sEnd = pts[Math.min(pts.length - 1, j)].s;
+          const sStart = bend?.sStart ?? pts[i].s;
+          const sApex = bend?.sApex ?? peak.s;
+          const sEnd = bend?.sEnd ?? pts[Math.min(pts.length - 1, j)].s;
           events.push({
             id: `c_${grade}_${dirCode}_${Math.round(sApex / 16)}`,
             kind: 'corner', grade, dirCode, vSafe, sStart, sApex, sEnd,
@@ -1394,6 +1407,22 @@
       return events;
     }
 
+    standBy() {
+      if (this._active.key === 'stopped') return this._active;
+      this.audio.cancelPaceVoice();
+      this._active = {
+        key: 'stopped', call: 'STAND BY', mod: '', dist: 0,
+        sev: 'fast', icon: 'straight', dirCode: '', grade: 6, vSafe: 50,
+        overspeed: false, tta: 9.9, progress: 0,
+        nextCall: '', nextDist: 0, nextIcon: '', nextChained: false,
+        spokenText: '', voiceLang: 'en-US', bannerVisible: false,
+        lookaheadM: 0, eventCount: this._events.length, spokenCount: this._spokenCount,
+      };
+      if (this._elBanner) this._elBanner.classList.remove('visible', 'overspeed');
+      if (this._elNextCard) this._elNextCard.classList.remove('visible');
+      return this._active;
+    }
+
     update(car, track, simTime) {
       const speedMs = Math.max(0, car.speed || 0);
       const dtSim = (this._lastSimTime !== undefined) ? Math.max(0.001, Math.min(0.1, simTime - this._lastSimTime)) : 0.016;
@@ -1405,26 +1434,7 @@
       this._prevSpeedMs = speedMs;
       this._accelMs2 += (Math.max(-22, Math.min(22, instAccel)) - this._accelMs2) * Math.min(1, dtSim * 6.0);
 
-      // 0. Debounced Stop Cutoff: silence co-driver cleanly if stopped (< 10.8 km/h for > 0.35s)
-      if (speedMs < 3.0) {
-        this._stopTimer += dtSim;
-        if (this._stopTimer > 0.35) {
-          this.audio.cancelPaceVoice();
-          this._active = {
-            key: 'stopped', call: 'STAND BY', mod: '', dist: 0,
-            sev: 'fast', icon: 'straight', dirCode: '', grade: 6, vSafe: 50,
-            overspeed: false, tta: 9.9, progress: 0,
-            nextCall: '', nextDist: 0, nextIcon: '', nextChained: false,
-            spokenText: '', voiceLang: 'en-US', bannerVisible: false,
-            lookaheadM: 0, eventCount: this._events.length, spokenCount: this._spokenCount,
-          };
-          if (this._elBanner) this._elBanner.classList.remove('visible', 'overspeed');
-          if (this._elNextCard) this._elNextCard.classList.remove('visible');
-          return this._active;
-        }
-      } else {
-        this._stopTimer = 0;
-      }
+      if (car.reversing || speedMs < 4.5 || this.audio.isPaused) return this.standBy();
 
       // Kinematic speed-adaptive lookahead (compensates for acceleration + braking distance)
       const leadSec = this.timing === 'early' ? 4.9 : (this.timing === 'late' ? 2.6 : 3.7);
@@ -2070,6 +2080,7 @@
       const elBoostPct    = document.getElementById('boostPct');
       const elBoostSegs   = document.querySelectorAll('#boostSegs .bseg');
       const elSpeedNum    = document.getElementById('speedNum');
+      const elSpeedLabel  = document.getElementById('lblSpeed');
       const elRpmArc      = document.getElementById('rpmArc');
       const elRpmNeedle   = document.getElementById('rpmNeedle');
       const elMapCanvas   = document.getElementById('miniMap');
@@ -2078,7 +2089,8 @@
       const elSettingsBtn = document.getElementById('settingsBtn');
       const elWaveInfo    = document.getElementById('waveInfo');
       const elCamBtn      = document.getElementById('camBtn');
-      const elWeatherBtn  = document.getElementById('weatherBtn');
+      const elWeather     = document.getElementById('weatherStatus');
+      const elWetness     = document.getElementById('roadWetness');
       const elTimeBtn     = document.getElementById('timeBtn');
       const elFilterBtn   = document.getElementById('filterBtn');
       const elHud         = document.getElementById('hud');
@@ -2125,7 +2137,6 @@
       let hudSwayEnabled = true;
       let simTime = 0, paused = false, frameCount = 0, fps = 60, lastFpsTime = performance.now(), fpsFrames = 0, nanCount = 0;
 
-      const weatherOrder = ['overcast', 'drizzle', 'storm_break', 'goldmist', 'clear', 'mist', 'downpour', 'dusk', 'dawn'];
       const timeOrder    = ['noon', 'morning', 'golden', 'dusk', 'bluehour', 'dawn'];
       const filterOrder  = ['cinema', 'verdant', 'golden', 'cyber', 'film', 'noir'];
 
@@ -2206,9 +2217,7 @@
         document.querySelectorAll('#optCamSeg .mg-seg-btn').forEach((b) => {
           b.classList.toggle('on', b.dataset.cam === camMode);
         });
-        document.querySelectorAll('#optWeatherSeg .mg-seg-btn').forEach((b) => {
-          b.classList.toggle('on', b.dataset.weather === PV.LIGHT.weatherKey);
-        });
+        setTxt('optWeatherValue', d.weather[PV.LIGHT.weatherKey] + ' · ' + wetnessLabel(d));
         document.querySelectorAll('#optTimeSeg .mg-seg-btn').forEach((b) => {
           b.classList.toggle('on', b.dataset.time === PV.LIGHT.timeKey);
         });
@@ -2236,7 +2245,7 @@
         setTxt('lblDriftScore', d.driftScore);
         setTxt('lblBoost', d.boost);
         setTxt('lblMapTitle', d.mapTitle);
-        setTxt('lblSpeed', d.speed);
+        setTxt(elSpeedLabel, car.reversing ? d.reverse : d.speed);
         setTxt('hintDrift', d.hintDrift);
         setTxt('hintBoost', d.hintBoost);
         setTxt('hintRadio', d.hintRadio);
@@ -2248,7 +2257,6 @@
         // Bottom-right retained buttons
         setTxt(elCamBtn, d.cam[camMode] || d.cam.chase);
         setTxt(elTimeBtn, d.time[PV.LIGHT.timeKey] || PV.LIGHT.timeKey);
-        setTxt(elWeatherBtn, d.weather[PV.LIGHT.weatherKey] || PV.LIGHT.weatherKey);
         setTxt(elFilterBtn, d.filter[PV.LIGHT.filterKey] || PV.LIGHT.filterKey);
 
         // Manga Settings menu labels
@@ -2308,9 +2316,6 @@
         document.querySelectorAll('#optFilterSeg .mg-seg-btn').forEach((b) => {
           if (d.filter[b.dataset.filter]) b.textContent = d.filter[b.dataset.filter];
         });
-        document.querySelectorAll('#optWeatherSeg .mg-seg-btn').forEach((b) => {
-          if (d.weather[b.dataset.weather]) b.textContent = d.weather[b.dataset.weather];
-        });
         document.querySelectorAll('#optTimeSeg .mg-seg-btn').forEach((b) => {
           if (d.time[b.dataset.time]) b.textContent = d.time[b.dataset.time];
         });
@@ -2351,7 +2356,9 @@
 
       function openSettings(tab, instant, silent) {
         if (tab) setSettingsTab(tab);
+        keys.clear();
         if (mobileCtrl) mobileCtrl.clearAll();
+        paceNotes.standBy();
         settingsOpen = true;
         paused = true;
         if (instant) pauseBlend = 1.0;
@@ -2385,12 +2392,8 @@
         syncSettingsUI();
       }
 
-      function applyWeatherUI(w) {
-        const k = PV.applyWeather(w);
-        setTxt(elWeatherBtn, T().weather[k] || (PV.WEATHER_PRESETS[k] || PV.WEATHER_PRESETS.overcast).label);
-        pauseNeedsRender = true;
-        syncSettingsUI();
-        return k;
+      function wetnessLabel(d) {
+        return d.ui.roadWetness + ' ' + Math.round(car.roadWetness * 100) + '%';
       }
       function applyTimeUI(t) {
         const k = PV.applyTime(t);
@@ -2421,6 +2424,7 @@
         const nextSeed = (typeof customSeed === 'number' && Number.isFinite(customSeed))
           ? (customSeed >>> 0)
           : ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0);
+        PV.startWeather();
         track.reset(nextSeed);
         trees.rebuildFromTrack(track);
         blades.rebuildFromTrack(track);
@@ -2428,7 +2432,8 @@
         car.reset();
         gameplay.setMode(gameplay.mode, car);
         gameplay.reset();
-        simTime = 0;
+        fx.clear();
+        simTime = 0; nextHudTime = 0;
         car.step(0.016, { steer: 0, throttle: 0, brake: 0, handbrake: false, boost: false }, track);
         updateCamera(0.016, true);
         pauseNeedsRender = true;
@@ -2545,7 +2550,6 @@
       if (elResetBtn) elResetBtn.addEventListener('click', () => {
         applyQuality('xultra');
         applyFilterUI('cinema');
-        applyWeatherUI('overcast');
         applyTimeUI('noon');
         applyCamModeUI('chase');
         fovOffsetDeg = 0; hudSwayEnabled = true;
@@ -2629,19 +2633,12 @@
         mobileCtrl.setAutoGas(!mobileCtrl.autoGas);
         audio.playUiSound('select'); syncSettingsUI();
       });
-      document.querySelectorAll('#optWeatherSeg .mg-seg-btn').forEach((b) => {
-        b.addEventListener('click', () => { audio.playUiSound('select'); applyWeatherUI(b.dataset.weather); });
-      });
       document.querySelectorAll('#optTimeSeg .mg-seg-btn').forEach((b) => {
         b.addEventListener('click', () => { audio.playUiSound('select'); applyTimeUI(b.dataset.time); });
       });
 
       // Wire Bottom-Right Retained Controls
       if (elMuteBtn) elMuteBtn.addEventListener('click', () => { updateAudioBtn(audio.toggle()); elMuteBtn.blur(); });
-      if (elWeatherBtn) elWeatherBtn.addEventListener('click', () => {
-        applyWeatherUI(weatherOrder[(weatherOrder.indexOf(PV.LIGHT.weatherKey) + 1) % weatherOrder.length]);
-        elWeatherBtn.blur();
-      });
       if (elTimeBtn) elTimeBtn.addEventListener('click', () => {
         applyTimeUI(timeOrder[(timeOrder.indexOf(PV.LIGHT.timeKey) + 1) % timeOrder.length]);
         elTimeBtn.blur();
@@ -2655,9 +2652,13 @@
         elCamBtn.blur();
       });
 
-      const keys = {};
+      const keys = new Set();
+      const driveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight']);
+      window.addEventListener('blur', () => keys.clear());
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden && !settingsOpen) openSettings(activeSettingsTab, true, true);
+      });
       window.addEventListener('keydown', (e) => {
-        keys[e.code] = true;
         if (e.code === 'Escape' && !e.repeat) {
           e.preventDefault();
           if (settingsOpen) closeSettings();
@@ -2683,8 +2684,13 @@
           }
           return;
         }
+        if (driveKeys.has(e.code)) {
+          if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+          // A held menu shortcut must not turn into a driving input on repeat.
+          if (!e.repeat) keys.add(e.code);
+          return;
+        }
         if (e.code === 'KeyR' && !e.repeat) resetRunWithNewSeed();
-        if (e.code === 'KeyT' && !e.repeat) applyWeatherUI(weatherOrder[(weatherOrder.indexOf(PV.LIGHT.weatherKey) + 1) % weatherOrder.length]);
         if (e.code === 'KeyC' && !e.repeat) applyTimeUI(timeOrder[(timeOrder.indexOf(PV.LIGHT.timeKey) + 1) % timeOrder.length]);
         if (e.code === 'KeyF' && !e.repeat) applyFilterUI(filterOrder[(filterOrder.indexOf(PV.LIGHT.filterKey) + 1) % filterOrder.length]);
         if (e.code === 'KeyV' && !e.repeat) applyCamModeUI(camMode === 'chase' ? 'cockpit' : 'chase');
@@ -2692,7 +2698,7 @@
         if (e.code === 'BracketLeft' && !e.repeat) { radio.tune(-1, false); syncSettingsUI(); }
         if (e.code === 'BracketRight' && !e.repeat) { radio.tune(1, false); syncSettingsUI(); }
       });
-      window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+      window.addEventListener('keyup', (e) => keys.delete(e.code));
       window.addEventListener('resize', () => { renderer.resize(window.innerWidth, window.innerHeight); pauseNeedsRender = true; });
 
       // Reusable input & acoustic env objects (zero GC per frame)
@@ -2701,20 +2707,27 @@
       const _upVecReuse = [0, 1, 0];
       const _dtHudReuse = { kmh: 0, gear: 1, gearLabel: '1', rpmNorm: 0.5 };
 
+      let gamepadBrake = false;
       function readInput() {
         let steer = 0, throttle = 0, brake = 0, handbrake = false, boost = false;
-        if (keys.KeyA || keys.ArrowLeft) steer -= 1;
-        if (keys.KeyD || keys.ArrowRight) steer += 1;
-        if (keys.KeyW || keys.ArrowUp) throttle = 1;
-        if (keys.KeyS || keys.ArrowDown) brake = 1;
-        if (keys.Space) handbrake = true;
-        if (keys.ShiftLeft || keys.ShiftRight) boost = true;
+        if (keys.has('KeyA') || keys.has('ArrowLeft')) steer -= 1;
+        if (keys.has('KeyD') || keys.has('ArrowRight')) steer += 1;
+        if (keys.has('KeyW') || keys.has('ArrowUp')) throttle = 1;
+        if (keys.has('KeyS') || keys.has('ArrowDown')) brake = 1;
+        if (keys.has('Space')) handbrake = true;
+        if (keys.has('ShiftLeft') || keys.has('ShiftRight')) boost = true;
         const pads = navigator.getGamepads ? navigator.getGamepads() : null;
-        const gp = pads && pads[0];
+        let gp = null;
+        if (pads) for (const pad of pads) {
+          if (pad && pad.connected) { gp = pad; break; }
+        }
+        gamepadBrake = !!gp && gp.buttons[6]?.value > 0.1;
         if (gp) {
-          if (Math.abs(gp.axes[0]) > 0.12) steer = gp.axes[0];
+          const axis = gp.axes[0] || 0;
+          // Rescale the live range continuously from zero at the deadzone.
+          if (Math.abs(axis) > 0.12) steer = Math.sign(axis) * (Math.abs(axis) - 0.12) / 0.88;
           if (gp.buttons[7] && gp.buttons[7].value > 0.1) throttle = gp.buttons[7].value;
-          if (gp.buttons[6] && gp.buttons[6].value > 0.1) brake = gp.buttons[6].value;
+          if (gamepadBrake) brake = gp.buttons[6].value;
           if (gp.buttons[4] && gp.buttons[4].pressed) handbrake = true;
           if (gp.buttons[5] && gp.buttons[5].pressed) boost = true;
         }
@@ -2726,8 +2739,8 @@
 
       const camPos = [0, 3, -8], camLook = [0, 1, 10];
       let springSwing = 0, springSwingVel = 0, camRoll = 0;
-      let smoothCamYaw = 0, smoothCamPitch = 0, smoothDistBack = 5.5, smoothFov = 55.0, smoothHeight = 1.72, smoothShake = 0.0;
-      let smoothDt = 0.0167;
+      let reverseView = 0, smoothCamYaw = 0, smoothCamPitch = 0, smoothDistBack = 5.5, smoothFov = 55.0, smoothHeight = 1.72, smoothShake = 0.0;
+      let nextHudTime = 0;
       let hudX = 0, hudY = 0, hudRX = 0, hudRY = 0, hudRZ = 0, hudScale = 1.0;
       let prevCamYawForHud = 0, prevSpeedForHud = 0;
 
@@ -2735,7 +2748,11 @@
         const sp = track.sampleAtS(car.s);
         const spAhead = track.sampleAtS(car.s + 16.0);
         const roadYaw = sp ? sp.yaw : car.yaw;
-        const targetYaw = roadYaw + (car.headingErr || 0) * 0.44 + (car.driftAngle || 0) * 0.14;
+        // Follow the driver's heading promptly, keeping some road preview in a slide.
+        const driving = !car.autoDemo && !car.reversing;
+        const targetYaw = driving
+          ? roadYaw + car.headingErr * 0.70 - car.driftAngle * 0.30 * Math.min(1, car.speed / 15)
+          : roadYaw + car.headingErr * 0.44 + car.driftAngle * 0.14;
         const targetPitch = sp ? (sp.pitch || 0) : (car.pitch || 0);
         if (snap) {
           smoothCamYaw = targetYaw;
@@ -2744,7 +2761,7 @@
           let dy = targetYaw - smoothCamYaw;
           while (dy > Math.PI) dy -= Math.PI * 2;
           while (dy < -Math.PI) dy += Math.PI * 2;
-          smoothCamYaw += dy * (1.0 - Math.exp(-10.5 * dt));
+          smoothCamYaw += dy * (1.0 - Math.exp(-(driving ? 16 : 10.5) * dt));
           smoothCamPitch += (targetPitch - smoothCamPitch) * (1.0 - Math.exp(-7.5 * dt));
         }
         const sy = Math.sin(smoothCamYaw), cy = Math.cos(smoothCamYaw);
@@ -2761,33 +2778,38 @@
         }
 
         const speedFrac = Math.min(1, car.speed / 38.0);
-        const targetShake = speedFrac * (0.014 + (car.inPuddle ? 0.010 : 0.0) + (car.onVerge ? 0.022 : 0.0) + Math.abs(car.driftAngle) * 0.018) + (car.impactShake || 0) * 0.095;
+        const targetShake = speedFrac * (0.009 + (car.inPuddle ? 0.006 : 0.0) + (car.onVerge ? 0.022 : 0.0) + Math.abs(car.driftAngle) * 0.018) + (car.impactShake || 0) * 0.095;
         smoothShake = snap ? targetShake : (smoothShake + (targetShake - smoothShake) * (1.0 - Math.exp(-8.0 * dt)));
         const shX = Math.sin(simTime * 34.0) * smoothShake;
         const shY = Math.cos(simTime * 47.0) * smoothShake * 0.80;
 
-        const targetDistBack = 5.35 + speedFrac * 0.48 + Math.abs(car.driftAngle) * 0.40 + (car.boosting ? 0.58 : 0.0) - (car.weightShift || 0) * 0.16;
-        const targetHeight = 1.72 + Math.abs(car.driftAngle) * 0.08 - (car.boosting ? 0.06 : 0.0);
+        // Pull back and lift gently to expose the road behind the rear bumper.
+        const backing = Math.min(1, Math.max(0, -car.vLong / 4));
+        const targetDistBack = 5.35 + speedFrac * 0.48 + Math.abs(car.driftAngle) * 0.40 + (car.boosting ? 0.58 : 0.0) - (car.weightShift || 0) * 0.16 + backing * 2.2;
+        const targetHeight = 1.72 + Math.abs(car.driftAngle) * 0.08 - (car.boosting ? 0.06 : 0.0) + backing * 1.55;
         const targetFovDeg = 54.0 + fovOffsetDeg + speedFrac * 4.2 + (car.boosting ? 6.2 : 0.0);
         if (snap) {
+          reverseView = backing;
           smoothDistBack = targetDistBack;
           smoothHeight = targetHeight;
           smoothFov = targetFovDeg;
         } else {
           const kCam = 1.0 - Math.exp(-6.5 * dt);
+          reverseView += (backing - reverseView) * kCam;
           smoothDistBack += (targetDistBack - smoothDistBack) * kCam;
           smoothHeight += (targetHeight - smoothHeight) * kCam;
           smoothFov += (targetFovDeg - smoothFov) * (1.0 - Math.exp(-5.8 * dt));
         }
         const pitchBackY = -Math.sin(smoothCamPitch) * smoothDistBack * 0.72;
         const tx = car.pos[0] - sy * smoothDistBack + rx * springSwing + shX;
-        const ty = car.pos[1] + smoothHeight + pitchBackY + shY;
+        const ty = car.altitude + smoothHeight + pitchBackY + shY;
         const tz = car.pos[2] - cy * smoothDistBack + rz * springSwing;
 
-        const aheadY = spAhead ? spAhead.pos[1] : (car.pos[1] + Math.sin(smoothCamPitch) * 16.0);
-        const lx = car.pos[0] + sy * 13.5 + rx * (springSwing * 0.16);
-        const ly = car.pos[1] * 0.35 + aheadY * 0.65 + 1.08 + Math.sin(smoothCamPitch) * 1.1;
-        const lz = car.pos[2] + cy * 13.5 + rz * (springSwing * 0.16);
+        const aheadY = spAhead ? spAhead.pos[1] : (car.altitude + Math.sin(smoothCamPitch) * 16.0);
+        const aim = 13.5 - 12 * reverseView;
+        const lx = car.pos[0] + sy * aim + rx * (springSwing * 0.16);
+        const ly = car.altitude * 0.35 + aheadY * 0.65 + 1.08 + Math.sin(smoothCamPitch) * 1.1;
+        const lz = car.pos[2] + cy * aim + rz * (springSwing * 0.16);
 
         const targetRoll = -car.driftAngle * 0.095 - (car.bank || 0) * 0.34;
         if (camMode === 'cockpit' && !(camOrbit && camOrbit.dist > 0.1)) {
@@ -2800,30 +2822,31 @@
           camPos[0] = m[0]*ex + m[4]*ey + m[8]*ez  + m[12];
           camPos[1] = m[1]*ex + m[5]*ey + m[9]*ez  + m[13];
           camPos[2] = m[2]*ex + m[6]*ey + m[10]*ez + m[14];
-          const kx = 0.30 + (car.steerInput || 0) * 0.45 + (car.driftAngle || 0) * 1.15;
+          // Local -X looks into a right turn.
+          const kx = 0.30 - car.steeringWheel * 0.17 - car.driftAngle * 1.15;
           const ky = 0.70 + al.yOff + Math.sin(smoothCamPitch) * 0.55, kz = 12.0;
           camLook[0] = m[0]*kx + m[4]*ky + m[8]*kz  + m[12];
           camLook[1] = m[1]*kx + m[5]*ky + m[9]*kz  + m[13];
           camLook[2] = m[2]*kx + m[6]*ky + m[10]*kz + m[14];
-          const tgtCockpitRoll = (car.bank || 0) + (car.bodyRoll || 0) * 0.72;
+          const tgtCockpitRoll = -car.bank + car.bodyRoll * 0.72;
           camRoll = snap ? tgtCockpitRoll : (camRoll + (tgtCockpitRoll - camRoll) * (1.0 - Math.exp(-10.0 * dt)));
         } else if (camOrbit && camOrbit.dist > 0.1) {
           const oy = car.yaw + camOrbit.yawOff;
           camPos[0] = car.pos[0] - Math.sin(oy) * camOrbit.dist;
-          camPos[1] = car.pos[1] + camOrbit.height;
+          camPos[1] = car.altitude + camOrbit.height;
           camPos[2] = car.pos[2] - Math.cos(oy) * camOrbit.dist;
           camLook[0] = car.pos[0];
-          camLook[1] = car.pos[1] + 0.72;
+          camLook[1] = car.altitude + 0.72;
           camLook[2] = car.pos[2];
           camRoll = 0;
         } else {
           camPos[0] = tx; camPos[1] = ty; camPos[2] = tz;
-          camLook[0] = lx; camLook[1] = ly; camLook[2] = lz;
+          camLook[0] = lx; camLook[1] = ly + (car.altitude + 0.5 - ly) * reverseView; camLook[2] = lz;
           camRoll = snap ? targetRoll : (camRoll + (targetRoll - camRoll) * (1.0 - Math.exp(-8.5 * dt)));
         }
 
         renderer.camPos[0]=camPos[0]; renderer.camPos[1]=camPos[1]; renderer.camPos[2]=camPos[2];
-        renderer.carPos[0]=car.pos[0]; renderer.carPos[1]=car.pos[1]; renderer.carPos[2]=car.pos[2];
+        renderer.carPos[0]=car.pos[0]; renderer.carPos[1]=car.altitude; renderer.carPos[2]=car.pos[2];
         renderer.carFwd[0]=car.fwd[0]; renderer.carFwd[1]=car.fwd[1]; renderer.carFwd[2]=car.fwd[2];
         renderer.carRight[0]=car.right[0]; renderer.carRight[1]=car.right[1]; renderer.carRight[2]=car.right[2];
 
@@ -2834,7 +2857,7 @@
         PV.M4.perspective(renderer.projMat, fov, renderer.width / renderer.height, renderer.nearPlane, renderer.farPlane);
         PV.M4.lookAt(renderer.viewMat, camPos, camLook, _upVecReuse);
         PV.M4.multiply(renderer.vpMat, renderer.projMat, renderer.viewMat);
-        renderer.updateShadowMatrix(car.pos, car.fwd);
+        renderer.updateShadowMatrix(renderer.carPos, car.fwd);
 
         if (elHud && !settingsOpen && hudSwayEnabled) {
           let dyawHud = smoothCamYaw - prevCamYawForHud;
@@ -2923,8 +2946,13 @@
 
       function updateHUD() {
         const d = T();
+        setTxt(elWeather, d.weather[PV.LIGHT.weatherKey]);
+        setTxt(elWetness, wetnessLabel(d));
         const kmh = Math.round(car.speed * 3.6);
         setTxt(elSpeedNum, String(kmh));
+        const hint = kmh < 10 && !mobileCtrl?.enabled && !car.autoDemo;
+        setTxt(elSpeedLabel, car.reversing ? d.reverse : (hint ? d.reverseHint.replace('{key}', gamepadBrake ? 'LT' : 'S') : d.speed));
+        elSpeedLabel.classList.toggle('reverse', car.reversing);
         setTxt(elDriftVal, car.driftScore.toLocaleString('en-US'));
         const bankNow = Math.round(car.driftBank || 0);
         if (bankNow >= 15) {
@@ -2939,9 +2967,6 @@
         if (cpLeft <= 105 && !car.checkpointWarned) {
           car.checkpointWarned = true;
           audio.triggerChime('100, approaching checkpoint');
-        }
-        if (car.perfectDriftEvent) {
-          audio.triggerChime('nice drift');
         }
         const bPct = Math.round(car.boost || 0);
         if (gameplay.mode === 'cruise') {
@@ -2970,13 +2995,21 @@
       }
 
       function stepSim(dt) {
+        PV.updateWeather(dt);
         const input = readInput();
-        const subSteps = dt > 0.022 ? 2 : 1;
+        // Stay close to 120 Hz for tire and suspension integration while
+        // consuming the full frame interval, including on high refresh displays.
+        const subSteps = Math.max(1, Math.min(12, Math.round(dt * 120)));
         const subDt = dt / subSteps;
+        let backfire = false;
         for (let si = 0; si < subSteps; si++) {
           simTime += subDt;
           car.step(subDt, input, track);
+          backfire = backfire || car.backfireEvent;
+          if (car.perfectDriftEvent) audio.triggerChime('nice drift');
         }
+        car.backfireEvent = backfire;
+        if (car.reversing || car.speed < 4.5) paceNotes.standBy();
         // ZERO-FLASH ORIGIN SHIFT & SEGMENT STREAMING:
         // Rebuild car matrices + trees + blades synchronously on origin/segment shift so
         // neither the car, cockpit camera, nor roadside grass EVER vanishes for 1 frame!
@@ -3004,7 +3037,7 @@
         audio.update(car, env, camMode, dt);
         radio.update(dt, env, camMode);
         // Calibrated Silky Filmic Eye-Adaptation (dual-stage low-pass filtered, ZERO sudden flashbang!)
-        const tunNow = track.tunnelFactor ? track.tunnelFactor(car.s) : 0.0;
+        const tunNow = env.tunnel;
         const targetSceneLum = 1.0 - tunNow * 0.72;
         const isDarkening = targetSceneLum < eyeAdaptLum;
         const tauEye = isDarkening ? 1.85 : 1.15;
@@ -3033,20 +3066,25 @@
         renderer.endShadowPass();
 
         renderer.beginMainPass();
-        const spActive = track.sampleAtS(car.s);
-        skyBackdrop.draw(renderer, simTime, spActive ? (spActive.seg.themeId || 0) : 0);
+        const activeSeg = track.segmentAt(car.s);
+        const themeId = activeSeg ? activeSeg.themeId || 0 : 0;
+        skyBackdrop.draw(renderer, simTime, themeId);
         track.draw(renderer, simTime);
         blades.draw(renderer, simTime);
         trees.draw(renderer, simTime);
         const isCockpitNow = camMode === 'cockpit' && !(camOrbit && camOrbit.dist > 0.1);
         car.draw(renderer, simTime, isCockpitNow, track.sectorCount || 1);
-        const tunFac = track.tunnelFactor ? track.tunnelFactor(car.s) : 0.0;
+        const tunFac = track.tunnelFactor(car.s, activeSeg);
         const speedNorm = Math.min(1.35, Math.max(0.0, (car.speed - 14.0) / 22.0) + (car.boosting ? 0.38 : 0.0));
-        fx.draw(renderer, simTime, tunFac > 0.45, speedNorm, spActive ? (spActive.seg.themeId || 0) : 0);
+        fx.draw(renderer, simTime, tunFac > 0.45, speedNorm, themeId);
 
         renderer.finishPostPass(simTime, speedNorm, fx.splashDropEnergy, tunFac, pauseBlend, isCockpitNow ? 1.0 : 0.0, eyeExposure, eyeGlare);
 
-        if (!settingsOpen && (frameCount % 3 === 0)) updateHUD();
+        // Keep pace notes, map and instruments at 20 Hz across refresh rates.
+        if (!settingsOpen && simTime + 1e-6 >= nextHudTime) {
+          updateHUD();
+          nextHudTime = Math.max(nextHudTime + 0.05, simTime + 0.001);
+        }
         frameCount++;
       }
 
@@ -3062,9 +3100,7 @@
       function loop(now) {
         requestAnimationFrame(loop);
         if (contextLost) return;
-        const rawDt = Math.min(0.045, Math.max(0.004, (now - lastTime) * 0.001));
-        smoothDt += (rawDt - smoothDt) * 0.35;
-        const dt = smoothDt;
+        const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
         lastTime = now;
         fpsFrames++;
         if (now - lastFpsTime >= 250) {
@@ -3081,7 +3117,7 @@
           pauseNeedsRender = true;
         }
         if (!paused) {
-          stepSim(dt);
+          stepSim(rawDt);
           renderFrame();
         } else if (pauseNeedsRender) {
           renderFrame();
@@ -3129,8 +3165,17 @@
             boost: Math.round(car.boost),
             boosting: !!car.boosting,
             lat: Number((car.lat || 0).toFixed(2)),
+            weather: PV.LIGHT.weatherKey,
+            rain: +PV.rainFraction().toFixed(3),
+            roadWetness: +car.roadWetness.toFixed(3),
             inPuddle: car.inPuddle,
             onVerge: !!car.onVerge,
+            steerInput: +car.steerInput.toFixed(4),
+            frontSteerDeg: +(car.frontSteer * 180 / Math.PI).toFixed(2),
+            reversing: car.reversing,
+            longitudinalKmh: +(car.vLong * 3.6).toFixed(2),
+            counterSteer: car.counterSteerActive,
+            braking: car.isBraking,
             speedKmh: Math.round((car.speed || 0) * 3.6),
             headingDeg: Number(((car.headingErr || 0) * 180 / Math.PI).toFixed(1)),
             slipDeg: Number((car.driftAngle * 180 / Math.PI).toFixed(1)),
@@ -3148,7 +3193,7 @@
         setShowFps(v) { applyShowFps(!!v); updateFpsBadge(fps, avgFrameMs); syncSettingsUI(); return showFpsEnabled; },
         setEyeAdapt(lum) {
           eyeAdaptLum = Math.max(0.22, Math.min(1.0, Number(lum) || 1.0));
-          const tunNow = track.tunnelFactor ? track.tunnelFactor(car.s) : 0.0;
+          const tunNow = track.tunnelFactor(car.s);
           const targetSceneLum = 1.0 - tunNow * 0.72;
           if (targetSceneLum < eyeAdaptLum) {
             eyeExposure = Math.max(0.56, Math.min(1.04, 0.52 + 0.52 * Math.sqrt(Math.max(0.0, targetSceneLum / Math.max(0.22, eyeAdaptLum)))));
@@ -3179,9 +3224,7 @@
           // Force an origin shift (simulating >2400m drive) and verify car.modelMat + blades sync on exact frame!
           const dx = 2600, dz = 1800;
           car.pos[0] += dx; car.pos[2] += dz;
-          for (const seg of track.segments) {
-            for (const p of seg.pts) { p.pos[0] += dx; p.pos[2] += dz; }
-          }
+          track.translateSegments(dx, dz);
           track.endPos[0] += dx; track.endPos[2] += dz;
           track.updateStream(
             car.s, car.pos,
@@ -3285,7 +3328,7 @@
           return !!camOrbit;
         },
         setQuality(q) { applyQuality(q); renderFrame(); return renderer.qualityKey; },
-        setWeather(w) { const k = applyWeatherUI(w); renderFrame(); return k; },
+        setWeather(w) { const k = PV.applyWeather(w); updateHUD(); renderFrame(); return k; },
         setTime(t) { const k = applyTimeUI(t); renderFrame(); return k; },
         setFilter(f) { const k = applyFilterUI(f); renderFrame(); return k; },
         setKuwahara(on) { renderer.setCustomOption('kuwahara', !!on); syncSettingsUI(); renderFrame(); return renderer.getEffectiveGraphics().kuwahara; },

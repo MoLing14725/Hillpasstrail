@@ -1343,7 +1343,9 @@
       this.contactAO = PV.createInstancedMesh(gl, aoQuad, 3600);
       this._camRight = new Float32Array(3);
       this._camUp = new Float32Array(3);
-      this._lastTrackSig = '';
+      this._instanceWindow = new PV.InstanceWindow(this.shrubTrunks.maxInstances);
+      this._batches = new Map();
+      this._nearMask = -1;
 
       this._initShaders();
     }
@@ -1428,6 +1430,8 @@
           vWorldPos = rp + aInstA.xyz - vec3(0.0, 3.2 * (1.0 - easePop), 0.0);
           vLocalPos = aPos;
           vNrm = rn; vUv = aUv; vCol = aCol; vTint = aInstB.w;
+          // The chevron texture points right. Positive road yaw means left.
+          if (uMode == 2 && aInstB.z > 0.0) vUv.x = 1.0 - aUv.x;
           gl_Position = uViewProj * vec4(vWorldPos, 1.0);
         }
       `, `#version 300 es
@@ -1881,24 +1885,36 @@
       `);
     }
 
-    rebuildFromTrack(track, camPos) {
+    rebuildFromTrack(track) {
+      // The stream callback runs before the camera is recentered. Build once
+      // with its final position, immediately before this frame's shadow pass.
       this._lastTrack = track;
-      const nearSet = new Set();
-      let sig = `${track.originResets || 0}_${track.seed || 0}`;
-      for (const s of track.segments) {
-        let isNear = true;
-        if (camPos && s.pts && s.pts.length) {
-          const mid = s.pts[s.pts.length >> 1].pos;
-          // Extended zero-loss 3D near-window (0..285m) + shadow gate <=95m so distant hills never look bare!
-          const nearR = (s.len || 228) * 0.56 + 245.0;
-          const dx = mid[0] - camPos[0], dz = mid[2] - camPos[2];
-          isNear = (dx * dx + dz * dz) <= nearR * nearR;
-        }
-        if (isNear) nearSet.add(s.id);
-        sig += `_${s.id}:${s._meshRev || 0}:${isNear ? 1 : 0}`;
+      this._nearMask = -1;
+    }
+
+    _prepareInstances(camPos) {
+      const track = this._lastTrack;
+      if (!track) return;
+      let mask = 0;
+      for (let i = 0; i < track.segments.length; i++) {
+        const s = track.segments[i];
+        const mid = s.pts[s.pts.length >> 1].pos;
+        const nearR = (s.len || 228) * 0.56 + 245.0;
+        const dx = mid[0] - camPos[0], dz = mid[2] - camPos[2];
+        if (dx * dx + dz * dz <= nearR * nearR) mask |= 1 << i;
       }
-      if (sig === this._lastTrackSig) return;
-      this._lastTrackSig = sig;
+      const dirty = mask !== this._nearMask;
+      if (!this._instanceWindow.moved(camPos, dirty)) return;
+      if (dirty) {
+        this._nearMask = mask;
+        this._buildInstances(track, mask);
+      }
+      for (const [mesh, count] of this._batches) {
+        this._instanceWindow.upload(mesh, count, 285, 95);
+      }
+    }
+
+    _buildInstances(track, mask) {
       const cP = [0, 0, 0], cB = [0, 0, 0], cBi = [0, 0, 0], cBould = [0, 0, 0];
       let cBam=0, cShrub=0, cFar=0, cSlab=0, cPeb=0, cBol=0, cChev=0, cAO=0, cCab=0, cArch=0, cFlag=0, cTire=0, cLamp=0, cTent=0;
       let cSLant=0, cWStat=0, cReed=0, cKiln=0;
@@ -1920,8 +1936,9 @@
       const RW = PV.TRACK_CFG.ROAD_HALF_W;
       let lastKey = -1;
 
-      for (const seg of track.segments) {
-        const isNear3D = nearSet.has(seg.id);
+      for (let si = 0; si < track.segments.length; si++) {
+        const seg = track.segments[si];
+        const isNear3D = (mask & (1 << si)) !== 0;
         const s0 = seg.sStart, s1 = seg.sEnd, segLen = Math.max(60.0, s1 - s0), seedBase = seg.id * 1000;
         const isBridge = seg.surfMode === 1;
         const isTunnel = seg.surfMode === 2;
@@ -2003,7 +2020,7 @@
               // Riverbank mossy boulders along the gorge canyon floor (lat 20..36m)
               const blat = side * (20.0 + h1 * 16.0);
               const bx = sp.pos[0] + sp.right[0] * blat, bz = sp.pos[2] + sp.right[2] * blat;
-              const by = track.sampleGroundY(s, blat) - 0.55;
+              const by = track.sampleGroundY(s, blat, sp) - 0.55;
               pushBould(bx, by, bz, 1.35 + h2 * 1.15, h1 * 6.28, 1.1 + h2 * 0.3, h2, h1 * 0.6);
               // Rising forested canyon wall conifers (lat 46..106m) framing the side vista beautifully!
               for (let ti = 0; ti < 2; ti++) {
@@ -2011,7 +2028,7 @@
                 const ht2 = hash(seedBase + s * 23.9 + side * 59 + ti * 47);
                 const tlat = side * (46.0 + ti * 26.0 + ht1 * 28.0);
                 const tx = sp.pos[0] + sp.right[0] * tlat, tz = sp.pos[2] + sp.right[2] * tlat;
-                const ty = track.sampleGroundY(s, tlat) - 0.45;
+                const ty = track.sampleGroundY(s, tlat, sp) - 0.45;
                 if (ty < sp.pos[1] - 16.5) continue;
                 const v = Math.floor(ht1 * 3) % 3;
                 const sc = 1.05 + ht2 * 0.78;
@@ -2033,7 +2050,7 @@
               if (side === valleySide && (seg.hasLake || seg.hasCloudSea)) continue;
               const lat = side * (RW + 2.4 + h1 * 14.0);
               const effB = track.mapLat ? track.mapLat(sp, lat) : lat;
-              const yHereB = track.sampleGroundY(s, lat);
+              const yHereB = track.sampleGroundY(s, lat, sp);
               const yPrevB = track.sampleGroundY(Math.max(0, s - 5.5), lat);
               const yNextB = track.sampleGroundY(s + 5.5, lat);
               if (Math.abs(yHereB - yPrevB) > 2.6 || Math.abs(yHereB - yNextB) > 2.6) continue;
@@ -2068,7 +2085,7 @@
               // Tier A: Roadside cut-bank large boulder/cliff slab
               const lat = side * (RW + (tid === 1 || tid === 3 || tid === 5 ? 2.4 : 3.8) + hs1 * 9.5);
               const effS = track.mapLat ? track.mapLat(sp, lat) : lat;
-              const yHere = track.sampleGroundY(s, lat);
+              const yHere = track.sampleGroundY(s, lat, sp);
               const yPrev = track.sampleGroundY(Math.max(0, s - 6.0), lat);
               const yNext = track.sampleGroundY(s + 6.0, lat);
               if (Math.abs(yHere - yPrev) <= 2.6 && Math.abs(yHere - yNext) <= 2.6) {
@@ -2085,7 +2102,7 @@
                 const effC = track.mapLat ? track.mapLat(sp, crestLat) : crestLat;
                 const cx = sp.pos[0] + sp.right[0] * effC, cz = sp.pos[2] + sp.right[2] * effC;
                 if (!(track.isNearAnyRoad && track.isNearAnyRoad(cx, cz, seg.id, RW + 3.5))) {
-                  const cy = track.sampleGroundY(s, crestLat) - 1.95;
+                  const cy = track.sampleGroundY(s, crestLat, sp) - 1.95;
                   const csc = 1.25 + hs2 * 1.15;
                   cSlab = push(this.cliffSlabs, cSlab, cx, cy, cz, csc, sp.yaw + hs3 * 6.28, 0.72 + hs1 * 0.52, hs1, curRockBiome + (hs2 % 0.98));
                 }
@@ -2107,7 +2124,7 @@
                 const effR = track.mapLat ? track.mapLat(sp, rLat) : rLat;
                 const rx = sp.pos[0] + sp.right[0] * effR, rz = sp.pos[2] + sp.right[2] * effR;
                 if (track.isNearAnyRoad && track.isNearAnyRoad(rx, rz, seg.id, RW + 0.9)) continue;
-                const ry = track.sampleGroundY(s, rLat) - (tid === 1 ? 0.42 : 0.26);
+                const ry = track.sampleGroundY(s, rLat, sp) - (tid === 1 ? 0.42 : 0.26);
                 const rsc = tid === 1 ? (0.85 + hB * 1.35) : (0.58 + hB * 0.72);
                 pushBould(rx, ry, rz, rsc, hB * 6.28, 0.85 + hA * 0.55, hA, curRockBiome + (hB % 0.96));
               }
@@ -2123,7 +2140,7 @@
               const h1 = hash(seedBase + s * 19.3 + side * 41);
               const h2 = hash(seedBase + s * 31.7 + side * 13);
               const lat = side * (RW - 0.48 + h1 * 1.65);
-              const gyP = track.sampleGroundY(s, lat);
+              const gyP = track.sampleGroundY(s, lat, sp);
               if (gyP < sp.pos[1] - 1.2) continue;
               const pScale = 0.42 + h2 * 0.62;
               cPeb = push(this.pebbles, cPeb, sp.pos[0]+sp.right[0]*lat, gyP - 0.04, sp.pos[2]+sp.right[2]*lat, pScale, h1 * 6.28, 1.15 + h2 * 0.45, h2, h1);
@@ -2138,7 +2155,7 @@
             const valleySide = hm === 1 ? -1 : 1;
             const lat = valleySide * (RW + 0.55);
             const px = sp.pos[0]+sp.right[0]*lat, pz = sp.pos[2]+sp.right[2]*lat;
-            const py = track.sampleGroundY(s, lat) - 0.05;
+            const py = track.sampleGroundY(s, lat, sp) - 0.05;
             if (py < sp.pos[1] - 1.2) continue;
             cBol = push(this.bollards, cBol, px, py, pz, 1.0, sp.yaw, 1.0, 0, 1.0);
             cAO = push(this.contactAO, cAO, px, py + 0.08, pz, 0.52, 0, 0.42, 0, 0);
@@ -2252,7 +2269,7 @@
                 const rx = sp.pos[0] + sp.right[0] * effR + sp.fwd[0] * (hrc - 0.5) * 2.4;
                 const rz = sp.pos[2] + sp.right[2] * effR + sp.fwd[2] * (hrc - 0.5) * 2.4;
                 const lakeY = seg.lakeY !== undefined ? seg.lakeY : (sp.pos[1] - 2.35);
-                const gyR = track.sampleGroundY(s, rlat);
+                const gyR = track.sampleGroundY(s, rlat, sp);
                 const ry = Math.max(lakeY - 0.05, Math.min(sp.pos[1] - 0.15, gyR - 0.12));
                 cReed = push(this.shoreReeds, cReed, rx, ry, rz, 0.72 + hrc * 0.72, hrc * 6.28, 1.0, 0, hrc);
               }
@@ -2260,7 +2277,7 @@
                 const blat = valleySide * (RW + 1.6 + h2 * 4.2);
                 const effB = track.mapLat ? track.mapLat(sp, blat) : blat;
                 const bx = sp.pos[0] + sp.right[0] * effB, bz = sp.pos[2] + sp.right[2] * effB;
-                const by = Math.min(track.sampleGroundY(s, blat), (seg.lakeY !== undefined ? seg.lakeY : (sp.pos[1] - 2.35)) + 0.15) - 0.55;
+                const by = Math.min(track.sampleGroundY(s, blat, sp), (seg.lakeY !== undefined ? seg.lakeY : (sp.pos[1] - 2.35)) + 0.15) - 0.55;
                 pushBould(bx, by, bz, 0.68 + h1 * 0.82, h2 * 6.28, 1.15, 0.35, 0.45);
               }
             }
@@ -2327,7 +2344,7 @@
                 if (hh > 0.52) {
                   const rlat = side * (baseDepth + 1.6 + hh * 3.2);
                   const effR = track.mapLat ? track.mapLat(sp, rlat) : rlat;
-                  const yR0 = track.sampleGroundY(s, rlat), yR1 = track.sampleGroundY(s + 5.0, rlat);
+                  const yR0 = track.sampleGroundY(s, rlat, sp), yR1 = track.sampleGroundY(s + 5.0, rlat);
                   if (Math.abs(yR0 - yR1) > 2.2) continue;
                   const rx = sp.pos[0] + sp.right[0] * effR, rz = sp.pos[2] + sp.right[2] * effR;
                   const ry = Math.min(yR0, yR1) - 0.85;
@@ -2349,7 +2366,7 @@
               const effS = track.mapLat ? track.mapLat(sp, slat) : slat;
               const sx = sp.pos[0] + sp.right[0] * effS, sz = sp.pos[2] + sp.right[2] * effS;
               if (track.isNearAnyRoad && track.isNearAnyRoad(sx, sz, seg.id, RW + 4.5)) continue;
-              const sy = track.sampleGroundY(s, slat) - 0.50;
+              const sy = track.sampleGroundY(s, slat, sp) - 0.50;
               const ssc = 0.84 + hs * 0.36;
               cSak = push(this.sakuraT, cSak, sx, sy, sz, ssc, hs * 6.28, 1.0, hs, 0.42 + hs * 0.45);
               push(this.sakuraC, cSak - 1, sx, sy, sz, ssc, hs * 6.28, 1.0, hs, 0.42 + hs * 0.45);
@@ -2402,25 +2419,23 @@
               }
             }
             if (nearPole) continue;
-            const fy = track.sampleGroundY(s, flat) - 0.06;
+            const fy = track.sampleGroundY(s, flat, sp) - 0.06;
             cFlag = push(this.flags, cFlag, fx, fy, fz, 0.88 + hf * 0.24, sp.yaw + (fSide > 0 ? Math.PI : 0) + (hf - 0.5) * 0.3, 1.0, 0, hf);
           }
 
-          // Stacked red/white rally tire barriers aligned to ACTUAL peak curvature apex on 228m segments!
+          // Constant-radius arcs have many equally tight samples. Use their actual midpoint.
           const tireMul = ap.tireMul !== undefined ? ap.tireMul : 1.0;
           if (tireMul > 0.1 && (seg.sharp || seg.type === 'canyon_right' || seg.type === 'forest_chicanes' || seg.type === 'autumn_birch' || tireMul >= 1.5)) {
-            let apexS = s0 + segLen * 0.50, maxAbsK = 0, apexSign = seg.sign || 1;
-            for (let pi = 2; pi < seg.pts.length - 2; pi++) {
-              const ak = Math.abs(seg.pts[pi].curv || 0);
-              if (ak > maxAbsK) { maxAbsK = ak; apexS = seg.pts[pi].s; apexSign = seg.pts[pi].curv >= 0 ? 1 : -1; }
-            }
-            const outerSide = (seg.hasLake && -apexSign === valleySide) ? mtnSide : -apexSign;
+            const apex = seg.bends?.[0] || seg.pts.reduce((a, p) => Math.abs(p.curv) > Math.abs(a.curv) ? p : a);
+            const apexS = apex.sApex ?? apex.s;
+            const apexSign = Math.sign(apex.angle ?? apex.curv) || seg.sign;
+            const outerSide = (seg.hasLake && apexSign === valleySide) ? mtnSide : apexSign;
             const tireN = Math.max(2, Math.round(3 * tireMul));
             for (let t = 0; t < tireN; t++) {
               const ts = Math.max(s0 + 18, Math.min(s1 - 18, apexS + (t - (tireN - 1) * 0.5) * 18.0));
               const sp = track.sampleAtS(ts);
               if (!sp) continue;
-              const tlat = outerSide * (RW + 1.15);
+              const tlat = outerSide * (RW + 1.85);
               const tx = sp.pos[0] + sp.right[0] * tlat, tz = sp.pos[2] + sp.right[2] * tlat;
               const ty = track.sampleGroundY(ts, tlat) - 0.04;
               cTire = push(this.tires, cTire, tx, ty, tz, 0.92, sp.yaw + Math.PI * 0.5, 1.0, 0, 1.0);
@@ -2446,11 +2461,11 @@
                 const effR = track.mapLat ? track.mapLat(sp, rLat) : rLat;
                 const rx = sp.pos[0] + sp.right[0] * effR, rz = sp.pos[2] + sp.right[2] * effR;
                 if (track.isNearAnyRoad && track.isNearAnyRoad(rx, rz, seg.id, RW + 2.6)) continue;
-                const ry = track.sampleGroundY(s, rLat) - 1.35;
+                const ry = track.sampleGroundY(s, rLat, sp) - 1.35;
                 cSlab = push(this.cliffSlabs, cSlab, rx, ry, rz, 1.05 + h2 * 0.85, sp.yaw + (h1 - 0.5) * 2.0, 0.80 + h1 * 0.35, h2, curRockBiome + (h1 % 0.98));
                 const shLat = side * (RW + 2.8 + h2 * 6.5);
                 const shx = sp.pos[0] + sp.right[0] * shLat, shz = sp.pos[2] + sp.right[2] * shLat;
-                const shy = track.sampleGroundY(s, shLat) - 0.16;
+                const shy = track.sampleGroundY(s, shLat, sp) - 0.16;
                 const shsc = 0.72 + h1 * 0.52;
                 cShrub = push(this.shrubTrunks, cShrub, shx, shy, shz, shsc, h2 * 6.28, 1.05, h1, 0.35 + h2 * 0.55);
                 push(this.shrubCards, cShrub - 1, shx, shy, shz, shsc, h2 * 6.28, 1.05, h1, pickLeafBiome(h1) + 0.35 + h2 * 0.55);
@@ -2460,7 +2475,7 @@
                   const effU = track.mapLat ? track.mapLat(sp, uLat) : uLat;
                   const ux = sp.pos[0] + sp.right[0] * effU, uz = sp.pos[2] + sp.right[2] * effU;
                   if (!(track.isNearAnyRoad && track.isNearAnyRoad(ux, uz, seg.id, RW + 4.5))) {
-                    const uy = track.sampleGroundY(s, uLat) - 1.1;
+                    const uy = track.sampleGroundY(s, uLat, sp) - 1.1;
                     cSlab = push(this.cliffSlabs, cSlab, ux, uy, uz, 1.35 + h1 * 0.85, sp.yaw + h2 * 3.14, 0.78, h1, curRockBiome + (h2 % 0.98));
                     const pv = Math.floor(h1 * 3) % 3;
                     const psc = 1.05 + h2 * 0.65;
@@ -2484,7 +2499,7 @@
             if (treeSkipP > 0 && hA < treeSkipP) return;
             if (isBridge && Math.abs(lat) < RW + 22.0) return;
             const effLat = track.mapLat ? track.mapLat(sp, lat) : lat;
-            const yHere = track.sampleGroundY(s, lat);
+            const yHere = track.sampleGroundY(s, lat, sp);
             const yPrev = track.sampleGroundY(Math.max(0, s - 8.5), lat);
             const yNext = track.sampleGroundY(s + 8.5, lat);
             // Guard against extreme sheer cliff discontinuities while allowing lush forests on rising lake headlands!
@@ -2583,7 +2598,7 @@
                 const lipLat = side * (RW + 2.6 + h1 * 2.6);
                 const effLip = track.mapLat ? track.mapLat(sp, lipLat) : lipLat;
                 const lx = sp.pos[0] + sp.right[0] * effLip, lz = sp.pos[2] + sp.right[2] * effLip;
-                const ly = track.sampleGroundY(s, lipLat) - 1.55;
+                const ly = track.sampleGroundY(s, lipLat, sp) - 1.55;
                 cSlab = push(this.cliffSlabs, cSlab, lx, ly, lz, 0.78 + h3 * 0.65, sp.yaw + (h1 - 0.5) * 1.4, 0.72 + h2 * 0.35, h2, curRockBiome + (h1 % 0.98));
               }
               if (h1 > 0.84) {
@@ -2622,7 +2637,7 @@
               const effSlat = track.mapLat ? track.mapLat(sp, slat) : slat;
               const sx = sp.pos[0] + sp.right[0] * effSlat, sz = sp.pos[2] + sp.right[2] * effSlat;
               if (track.isNearAnyRoad && track.isNearAnyRoad(sx, sz, seg.id, RW + 1.6)) continue;
-              const syRaw = track.sampleGroundY(s, slat);
+              const syRaw = track.sampleGroundY(s, slat, sp);
               if (syRaw < sp.pos[1] - 2.4) continue;
               const nearBridgeShrub = (seg.nextIsBridge && s > s1 - 22.0) || (seg.prevSurfMode === 1 && s < s0 + 22.0);
               if (nearBridgeShrub && syRaw < sp.pos[1] - 3.0) continue;
@@ -2650,7 +2665,7 @@
                 const effLat = track.mapLat ? track.mapLat(sp, lat) : lat;
                 const fx = sp.pos[0] + sp.right[0] * effLat, fz = sp.pos[2] + sp.right[2] * effLat;
                 if (track.isNearAnyRoad && track.isNearAnyRoad(fx, fz, seg.id, RW + 8.0)) continue;
-                const fy = track.sampleGroundY(s, lat) - 1.4;
+                const fy = track.sampleGroundY(s, lat, sp) - 1.4;
                 if (seg.hasLake && vSide === valleySide) continue;
                 // On Cliffside Abyss, keep the open abyss pure negative space so distant raymarched mountain vistas breathe cleanly!
                 if (seg.hasCloudSea && vSide === valleySide) continue;
@@ -2664,59 +2679,63 @@
         }
 
         if (isNear3D && !isBridge && !isTunnel && (seg.sharp || seg.type === 'canyon_right' || seg.hasCloudSea || tid === 3 || tid === 1)) {
-          let cApexS = s0 + segLen * 0.50, cMaxK = 0, cApexSign = seg.sign || 1;
-          for (let pi = 2; pi < seg.pts.length - 2; pi++) {
-            const ak = Math.abs(seg.pts[pi].curv || 0);
-            if (ak > cMaxK) { cMaxK = ak; cApexS = seg.pts[pi].s; cApexSign = seg.pts[pi].curv >= 0 ? 1 : -1; }
-          }
-          const outerSide = seg.hasCloudSea ? valleySide : -cApexSign;
-          const chevCount = segLen > 170 ? 5 : 4;
-          for (let c = 0; c < chevCount; c++) {
-            const cs = seg.hasCloudSea
-              ? (s0 + segLen * (0.18 + (c / Math.max(1, chevCount - 1)) * 0.64))
-              : Math.max(s0 + 18, Math.min(s1 - 18, cApexS + (c - (chevCount - 1) * 0.5) * 20.0));
-            const sp = track.sampleAtS(cs);
-            if (!sp) continue;
-            const lat = outerSide * (RW + 1.05);
-            cChev = push(this.chevrons, cChev, sp.pos[0]+sp.right[0]*lat, track.sampleGroundY(cs, lat), sp.pos[2]+sp.right[2]*lat, 1.0, sp.yaw + Math.PI, 1.0, 0, 1.0);
+          const placeSigns = (center, span, count, direction) => {
+            for (let c = 0; c < count; c++) {
+              const cs = Math.max(s0 + 18, Math.min(s1 - 18, center + (c / (count - 1) - 0.5) * span));
+              const sp = track.sampleAtS(cs);
+              if (!sp) continue;
+              const turn = Math.sign(sp.curv) || direction;
+              const lat = turn * (RW + 1.05);
+              cChev = push(this.chevrons, cChev, sp.pos[0]+sp.right[0]*lat, track.sampleGroundY(cs, lat, sp), sp.pos[2]+sp.right[2]*lat, 1.0, sp.yaw + Math.PI, 1.0, turn, 1.0);
+            }
+          };
+          if (seg.bends) {
+            for (const bend of seg.bends) {
+              const count = seg.bends.length === 2 ? 3 : (seg.curveShape === 'hairpin180' ? 7 : 5);
+              placeSigns(bend.sApex, (bend.sEnd - bend.sStart) * 0.72, count, Math.sign(bend.angle));
+            }
+          } else {
+            const apex = seg.pts.reduce((a, p) => Math.abs(p.curv) > Math.abs(a.curv) ? p : a);
+            placeSigns(seg.hasCloudSea ? s0 + segLen * 0.5 : apex.s, seg.hasCloudSea ? segLen * 0.64 : 80, 5, seg.sign);
           }
         }
       }
 
+      const batches = this._batches;
       for (let v = 0; v < 3; v++) {
-        this.pines[v].t.upload(cP[v]);   this.pines[v].c.upload(cP[v]);
-        this.broads[v].t.upload(cB[v]);  this.broads[v].c.upload(cB[v]);
-        this.birchs[v].t.upload(cBi[v]); this.birchs[v].c.upload(cBi[v]);
+        batches.set(this.pines[v].t, cP[v]);   batches.set(this.pines[v].c, cP[v]);
+        batches.set(this.broads[v].t, cB[v]);  batches.set(this.broads[v].c, cB[v]);
+        batches.set(this.birchs[v].t, cBi[v]); batches.set(this.birchs[v].c, cBi[v]);
       }
-      this.bambooT.upload(cBam); this.bambooC.upload(cBam);
-      this.shrubTrunks.upload(cShrub); this.shrubCards.upload(cShrub);
+      batches.set(this.bambooT, cBam); batches.set(this.bambooC, cBam);
+      batches.set(this.shrubTrunks, cShrub); batches.set(this.shrubCards, cShrub);
       this.farwoods.upload(cFar);
-      for (let v = 0; v < 3; v++) this.boulders[v].upload(cBould[v]);
-      this.cliffSlabs.upload(cSlab);
-      this.pebbles.upload(cPeb);
-      this.bollards.upload(cBol);
-      this.chevrons.upload(cChev);
-      this.cabins.upload(cCab);
-      this.arches.upload(cArch);
-      this.flags.upload(cFlag);
-      this.tires.upload(cTire);
-      this.lamps.upload(cLamp);
-      this.tents.upload(cTent);
-      this.stoneLanterns.upload(cSLant);
-      this.weatherStations.upload(cWStat);
-      this.shoreReeds.upload(cReed);
-      this.quarryKilns.upload(cKiln);
-      this.utilityPoles.upload(cPole);
-      this.hydrangeaT.upload(cHydra); this.hydrangeaC.upload(cHydra);
-      this.sakuraT.upload(cSak);   this.sakuraC.upload(cSak);
-      this.yellowLarchT.upload(cLarch); this.yellowLarchC.upload(cLarch);
-      this.bareDeadwood.upload(cBare);
+      for (let v = 0; v < 3; v++) batches.set(this.boulders[v], cBould[v]);
+      batches.set(this.cliffSlabs, cSlab);
+      batches.set(this.pebbles, cPeb);
+      batches.set(this.bollards, cBol);
+      batches.set(this.chevrons, cChev);
+      batches.set(this.cabins, cCab);
+      batches.set(this.arches, cArch);
+      batches.set(this.flags, cFlag);
+      batches.set(this.tires, cTire);
+      batches.set(this.lamps, cLamp);
+      batches.set(this.tents, cTent);
+      batches.set(this.stoneLanterns, cSLant);
+      batches.set(this.weatherStations, cWStat);
+      batches.set(this.shoreReeds, cReed);
+      batches.set(this.quarryKilns, cKiln);
+      batches.set(this.utilityPoles, cPole);
+      batches.set(this.hydrangeaT, cHydra); batches.set(this.hydrangeaC, cHydra);
+      batches.set(this.sakuraT, cSak);   batches.set(this.sakuraC, cSak);
+      batches.set(this.yellowLarchT, cLarch); batches.set(this.yellowLarchC, cLarch);
+      batches.set(this.bareDeadwood, cBare);
       this.contactAO.upload(cAO);
     }
 
     drawShadows(renderer) {
       if (this._lastTrack && renderer && renderer.camPos) {
-        this.rebuildFromTrack(this._lastTrack, renderer.camPos);
+        this._prepareInstances(renderer.camPos);
         this._rebuiltInShadows = true;
       }
       const gl = this.gl, sp = renderer.shadowInstProg;
@@ -2733,9 +2752,9 @@
       }
       const list = this._shadowSolidList;
       for (const m of list) {
-        if (m.instanceCount <= 0) continue;
+        if (m.shadowCount <= 0) continue;
         gl.bindVertexArray(m.vao);
-        gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.indexType, 0, m.instanceCount);
+        gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.indexType, 0, m.shadowCount);
       }
       if (renderer.shadowLeafProg) {
         const slp = renderer.shadowLeafProg;
@@ -2750,10 +2769,10 @@
         gl.uniform3f(slp.u.uLightRight, rx, ry, rz);
         gl.uniform3f(slp.u.uLightUp, ux, uy, uz);
         const drawLeafShad = (mesh, tex) => {
-          if (mesh.instanceCount <= 0) return;
+          if (mesh.shadowCount <= 0) return;
           gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(slp.u.uLeafAtlas, 0);
           gl.bindVertexArray(mesh.vao);
-          gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, mesh.instanceCount);
+          gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, mesh.shadowCount);
         };
         for (let i = 0; i < 3; i++) {
           drawLeafShad(this.pines[i].c,  this.tex.pineAtlas);
@@ -2769,7 +2788,7 @@
 
     draw(renderer, time) {
       if (!this._rebuiltInShadows && this._lastTrack && renderer && renderer.camPos) {
-        this.rebuildFromTrack(this._lastTrack, renderer.camPos);
+        this._prepareInstances(renderer.camPos);
       }
       this._rebuiltInShadows = false;
       const gl = this.gl, v = renderer.viewMat;
