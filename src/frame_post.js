@@ -18,8 +18,8 @@
       this.extFloat = gl.getExtension('EXT_color_buffer_float');
       this.extHalfFloat = gl.getExtension('EXT_color_buffer_half_float');
       this.maxSamples = gl.getParameter(gl.MAX_SAMPLES) || 0;
-      this.qualityKey = 'xultra';
-      this.quality = PV.QUALITY_PRESETS.xultra;
+      // Avoid allocating a 4K shadow map and 4x MSAA on touch-first devices.
+      this.defaultQuality = global.matchMedia?.('(pointer: coarse)').matches ? 'low' : 'xultra';
       this.kuwaharaOverride = null;
       this.dprOverride = null;
       this.shadowOverride = null;
@@ -35,7 +35,7 @@
       this.bloomMips = [];
       this._initShadowShaders();
       this._initPostShaders();
-      this.setQuality('xultra');
+      this.setQuality(this.defaultQuality);
     }
 
     _initShadowShaders() {

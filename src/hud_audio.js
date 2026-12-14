@@ -2039,6 +2039,13 @@
   // =========================================================================
   // 4. MAIN ENGINE BOOTSTRAP, MANGA PAUSE SETTINGS & ZERO-FLASH STREAMING
   // =========================================================================
+  function browserLanguage() {
+    const preferences = navigator.languages?.length ? navigator.languages : [navigator.language || 'en'];
+    const tags = preferences.map(tag => tag.toLowerCase().replace(/_/g, '-'));
+    const supported = code => Object.prototype.hasOwnProperty.call(I18N, code);
+    return tags.find(supported) || tags.map(tag => tag.split('-')[0]).find(supported) || 'en';
+  }
+
   PV.boot = function boot() {
     try {
       const canvas = document.getElementById('glCanvas');
@@ -2064,11 +2071,10 @@
       trees.rebuildFromTrack(track);
       blades.rebuildFromTrack(track);
 
-      // Default language: English (persisted if user explicitly switches)
-      let currentLang = 'en';
+      let currentLang = browserLanguage();
       try {
         const saved = localStorage.getItem('hpt_lang');
-        if (saved && I18N[saved]) currentLang = saved;
+        if (Object.prototype.hasOwnProperty.call(I18N, saved)) currentLang = saved;
       } catch (_) {}
       const T = () => I18N[currentLang] || I18N.en;
       const segLabel = (rawName) => (T().segments && T().segments[rawName]) || rawName || 'HILL PASS';
@@ -2232,12 +2238,16 @@
         setTxt('fhAcBass', `${u.bassLbl}: +${ast.bassBoostDb}dB`);
       }
 
-      function applyLanguage(lang) {
-        if (!I18N[lang]) return currentLang;
+      function applyLanguage(lang, remember = true) {
+        if (!Object.prototype.hasOwnProperty.call(I18N, lang)) return currentLang;
         currentLang = lang;
-        try { localStorage.setItem('hpt_lang', lang); } catch (_) {}
+        // Only a deliberate choice overrides the next browser-language match.
+        if (remember) {
+          try { localStorage.setItem('hpt_lang', lang); } catch (_) {}
+        }
         document.documentElement.lang = lang === 'zh' ? 'zh-CN' : (lang === 'ja' ? 'ja-JP' : 'en');
         const d = T(), u = d.ui;
+        document.title = d.brandTitle;
         // Co-Driver speech ALWAYS stays unified English ('en-US')!
         audio.speechLang = 'en-US';
 
@@ -2373,8 +2383,20 @@
         syncSettingsUI();
       }
 
-      function closeSettings(instant) {
+      // The pass is endless. Only the first takeover or a fresh course starts a run.
+      function beginRun() {
+        if (hasStartedDrive) return;
         hasStartedDrive = true;
+        window.ShortGame?.start();
+      }
+      function finishRun() {
+        if (!hasStartedDrive) return;
+        hasStartedDrive = false;
+        window.ShortGame?.finish();
+      }
+
+      function closeSettings(instant) {
+        beginRun();
         settingsOpen = false;
         paused = false;
         if (instant) pauseBlend = 0.0;
@@ -2445,7 +2467,13 @@
       const elResumeBtn = document.getElementById('fhResumeBtn');
       if (elResumeBtn) elResumeBtn.addEventListener('click', () => closeSettings());
       const elNewStageBtn = document.getElementById('fhNewStageBtn');
-      if (elNewStageBtn) elNewStageBtn.addEventListener('click', () => { resetRunWithNewSeed(); closeSettings(); });
+      function startNewStage() {
+        finishRun();
+        resetRunWithNewSeed();
+        if (settingsOpen) closeSettings();
+        else beginRun();
+      }
+      if (elNewStageBtn) elNewStageBtn.addEventListener('click', startNewStage);
 
       document.querySelectorAll('.mg-nav[data-tab]').forEach((btn) => {
         btn.addEventListener('click', () => { audio.playUiSound('select'); setSettingsTab(btn.dataset.tab); });
@@ -2548,7 +2576,7 @@
       });
       const elResetBtn = document.getElementById('fhResetBtn');
       if (elResetBtn) elResetBtn.addEventListener('click', () => {
-        applyQuality('xultra');
+        applyQuality(renderer.defaultQuality);
         applyFilterUI('cinema');
         applyTimeUI('noon');
         applyCamModeUI('chase');
@@ -2653,8 +2681,12 @@
       });
 
       const keys = new Set();
+      let gamepadsEnabled = typeof navigator.getGamepads === 'function';
       const driveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight']);
       window.addEventListener('blur', () => keys.clear());
+      window.addEventListener('pagehide', event => {
+        if (!event.persisted) finishRun();
+      });
       document.addEventListener('visibilitychange', () => {
         if (document.hidden && !settingsOpen) openSettings(activeSettingsTab, true, true);
       });
@@ -2690,7 +2722,7 @@
           if (!e.repeat) keys.add(e.code);
           return;
         }
-        if (e.code === 'KeyR' && !e.repeat) resetRunWithNewSeed();
+        if (e.code === 'KeyR' && !e.repeat) startNewStage();
         if (e.code === 'KeyC' && !e.repeat) applyTimeUI(timeOrder[(timeOrder.indexOf(PV.LIGHT.timeKey) + 1) % timeOrder.length]);
         if (e.code === 'KeyF' && !e.repeat) applyFilterUI(filterOrder[(filterOrder.indexOf(PV.LIGHT.filterKey) + 1) % filterOrder.length]);
         if (e.code === 'KeyV' && !e.repeat) applyCamModeUI(camMode === 'chase' ? 'cockpit' : 'chase');
@@ -2716,7 +2748,15 @@
         if (keys.has('KeyS') || keys.has('ArrowDown')) brake = 1;
         if (keys.has('Space')) handbrake = true;
         if (keys.has('ShiftLeft') || keys.has('ShiftRight')) boost = true;
-        const pads = navigator.getGamepads ? navigator.getGamepads() : null;
+        // Embedded games can expose the API but deny it via Permissions Policy.
+        let pads;
+        if (gamepadsEnabled) {
+          try { pads = navigator.getGamepads(); }
+          catch (error) {
+            if (error.name !== 'SecurityError') throw error;
+            gamepadsEnabled = false;
+          }
+        }
         let gp = null;
         if (pads) for (const pad of pads) {
           if (pad && pad.connected) { gp = pad; break; }
@@ -3089,7 +3129,7 @@
       }
 
       // Initialize language (English default), Audio ON, and open Settings landing overlay
-      applyLanguage(currentLang);
+      applyLanguage(currentLang, false);
       updateAudioBtn(audio.muted);
       car.step(0.016, { steer: 0, throttle: 0, brake: 0, handbrake: false, boost: false }, track);
       updateCamera(0.016, true);

@@ -802,9 +802,20 @@ grid-template-areas:
 .m-pedal { width: 72px; height: 74px; }
 .m-pedal.gas-pad { width: 78px; height: 82px; }
 body.mobile-mode .speed-wrap { margin-bottom: 148px; transform: skewX(-10deg) scale(0.74); }
-.mg-main { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+.mg-top { flex-direction: column; gap: 10px; }
+.mg-brand-box { width: 100%; padding: 4px 8px; }
+.mg-logo-wrap { width: 30px; height: 30px; flex-basis: 30px; }
+.mg-logo-wrap svg { width: 25px; height: 25px; }
+.mg-title { font-size: clamp(12px, 3.8vw, 16px); letter-spacing: .5px; white-space: nowrap; }
+.mg-vol-tag { margin-left: auto; }
+.mg-meta { width: 100%; justify-content: center; gap: 5px; }
+.mg-stamp { padding: 4px 6px; font-size: 10px; letter-spacing: .3px; }
+.mg-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 .mg-rail { flex-direction: row; overflow-x: auto; overflow-y: hidden; max-height: none; padding-bottom: 4px; }
 .mg-nav { flex: 0 0 auto; }
+}
+@media (max-width: 460px) {
+.mg-meta .mg-stamp.ink, .mg-vol-tag { display: none; }
 }
 </style>
 </head>
@@ -3212,8 +3223,7 @@ this.gl = gl;
 this.extFloat = gl.getExtension('EXT_color_buffer_float');
 this.extHalfFloat = gl.getExtension('EXT_color_buffer_half_float');
 this.maxSamples = gl.getParameter(gl.MAX_SAMPLES) || 0;
-this.qualityKey = 'xultra';
-this.quality = PV.QUALITY_PRESETS.xultra;
+this.defaultQuality = global.matchMedia?.('(pointer: coarse)').matches ? 'low' : 'xultra';
 this.kuwaharaOverride = null;
 this.dprOverride = null;
 this.shadowOverride = null;
@@ -3228,7 +3238,7 @@ this.nearPlane = 0.25; this.farPlane = 1900.0;
 this.bloomMips = [];
 this._initShadowShaders();
 this._initPostShaders();
-this.setQuality('xultra');
+this.setQuality(this.defaultQuality);
 }
 _initShadowShaders() {
 const gl = this.gl;
@@ -16234,6 +16244,12 @@ ducking: this._ducking,
 };
 }
 }
+function browserLanguage() {
+const preferences = navigator.languages?.length ? navigator.languages : [navigator.language || 'en'];
+const tags = preferences.map(tag => tag.toLowerCase().replace(/_/g, '-'));
+const supported = code => Object.prototype.hasOwnProperty.call(I18N, code);
+return tags.find(supported) || tags.map(tag => tag.split('-')[0]).find(supported) || 'en';
+}
 PV.boot = function boot() {
 try {
 const canvas = document.getElementById('glCanvas');
@@ -16257,10 +16273,10 @@ gameplay.setMode(gameplay.mode, car);
 let mobileCtrl = null;
 trees.rebuildFromTrack(track);
 blades.rebuildFromTrack(track);
-let currentLang = 'en';
+let currentLang = browserLanguage();
 try {
 const saved = localStorage.getItem('hpt_lang');
-if (saved && I18N[saved]) currentLang = saved;
+if (Object.prototype.hasOwnProperty.call(I18N, saved)) currentLang = saved;
 } catch (_) {}
 const T = () => I18N[currentLang] || I18N.en;
 const segLabel = (rawName) => (T().segments && T().segments[rawName]) || rawName || 'HILL PASS';
@@ -16405,12 +16421,15 @@ setTxt('fhAcView', `${u.micLbl}: ${u.mic[camMode] || camMode}`);
 setTxt('fhAcSurf', `${u.surfLbl}: ${u.surf[ast.surface] || ast.surface}`);
 setTxt('fhAcBass', `${u.bassLbl}: +${ast.bassBoostDb}dB`);
 }
-function applyLanguage(lang) {
-if (!I18N[lang]) return currentLang;
+function applyLanguage(lang, remember = true) {
+if (!Object.prototype.hasOwnProperty.call(I18N, lang)) return currentLang;
 currentLang = lang;
+if (remember) {
 try { localStorage.setItem('hpt_lang', lang); } catch (_) {}
+}
 document.documentElement.lang = lang === 'zh' ? 'zh-CN' : (lang === 'ja' ? 'ja-JP' : 'en');
 const d = T(), u = d.ui;
+document.title = d.brandTitle;
 audio.speechLang = 'en-US';
 setTxt('lblDriftScore', d.driftScore);
 setTxt('lblBoost', d.boost);
@@ -16530,8 +16549,18 @@ if (!silent) audio.playUiSound('pause');
 updateLaunchCopy();
 syncSettingsUI();
 }
-function closeSettings(instant) {
+function beginRun() {
+if (hasStartedDrive) return;
 hasStartedDrive = true;
+window.ShortGame?.start();
+}
+function finishRun() {
+if (!hasStartedDrive) return;
+hasStartedDrive = false;
+window.ShortGame?.finish();
+}
+function closeSettings(instant) {
+beginRun();
 settingsOpen = false;
 paused = false;
 if (instant) pauseBlend = 0.0;
@@ -16597,7 +16626,13 @@ if (elSettingsBtn) elSettingsBtn.addEventListener('click', () => { openSettings(
 const elResumeBtn = document.getElementById('fhResumeBtn');
 if (elResumeBtn) elResumeBtn.addEventListener('click', () => closeSettings());
 const elNewStageBtn = document.getElementById('fhNewStageBtn');
-if (elNewStageBtn) elNewStageBtn.addEventListener('click', () => { resetRunWithNewSeed(); closeSettings(); });
+function startNewStage() {
+finishRun();
+resetRunWithNewSeed();
+if (settingsOpen) closeSettings();
+else beginRun();
+}
+if (elNewStageBtn) elNewStageBtn.addEventListener('click', startNewStage);
 document.querySelectorAll('.mg-nav[data-tab]').forEach((btn) => {
 btn.addEventListener('click', () => { audio.playUiSound('select'); setSettingsTab(btn.dataset.tab); });
 });
@@ -16695,7 +16730,7 @@ syncSettingsUI();
 });
 const elResetBtn = document.getElementById('fhResetBtn');
 if (elResetBtn) elResetBtn.addEventListener('click', () => {
-applyQuality('xultra');
+applyQuality(renderer.defaultQuality);
 applyFilterUI('cinema');
 applyTimeUI('noon');
 applyCamModeUI('chase');
@@ -16795,8 +16830,12 @@ applyCamModeUI(camMode === 'chase' ? 'cockpit' : 'chase');
 elCamBtn.blur();
 });
 const keys = new Set();
+let gamepadsEnabled = typeof navigator.getGamepads === 'function';
 const driveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight']);
 window.addEventListener('blur', () => keys.clear());
+window.addEventListener('pagehide', event => {
+if (!event.persisted) finishRun();
+});
 document.addEventListener('visibilitychange', () => {
 if (document.hidden && !settingsOpen) openSettings(activeSettingsTab, true, true);
 });
@@ -16831,7 +16870,7 @@ if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
 if (!e.repeat) keys.add(e.code);
 return;
 }
-if (e.code === 'KeyR' && !e.repeat) resetRunWithNewSeed();
+if (e.code === 'KeyR' && !e.repeat) startNewStage();
 if (e.code === 'KeyC' && !e.repeat) applyTimeUI(timeOrder[(timeOrder.indexOf(PV.LIGHT.timeKey) + 1) % timeOrder.length]);
 if (e.code === 'KeyF' && !e.repeat) applyFilterUI(filterOrder[(filterOrder.indexOf(PV.LIGHT.filterKey) + 1) % filterOrder.length]);
 if (e.code === 'KeyV' && !e.repeat) applyCamModeUI(camMode === 'chase' ? 'cockpit' : 'chase');
@@ -16854,7 +16893,14 @@ if (keys.has('KeyW') || keys.has('ArrowUp')) throttle = 1;
 if (keys.has('KeyS') || keys.has('ArrowDown')) brake = 1;
 if (keys.has('Space')) handbrake = true;
 if (keys.has('ShiftLeft') || keys.has('ShiftRight')) boost = true;
-const pads = navigator.getGamepads ? navigator.getGamepads() : null;
+let pads;
+if (gamepadsEnabled) {
+try { pads = navigator.getGamepads(); }
+catch (error) {
+if (error.name !== 'SecurityError') throw error;
+gamepadsEnabled = false;
+}
+}
 let gp = null;
 if (pads) for (const pad of pads) {
 if (pad && pad.connected) { gp = pad; break; }
@@ -17194,7 +17240,7 @@ nextHudTime = Math.max(nextHudTime + 0.05, simTime + 0.001);
 }
 frameCount++;
 }
-applyLanguage(currentLang);
+applyLanguage(currentLang, false);
 updateAudioBtn(audio.muted);
 car.step(0.016, { steer: 0, throttle: 0, brake: 0, handbrake: false, boost: false }, track);
 updateCamera(0.016, true);
