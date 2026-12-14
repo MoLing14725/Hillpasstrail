@@ -148,8 +148,8 @@
             if (audio && audio.playUiSound) audio.playUiSound('select');
           }
         }
-        // Crest Airtime: unloading suspension over a mountain crest at high speed
-        if (this.crestCd <= 0 && (car.crestG || 0) < -0.50 && car.speed > 25.0) {
+        // Award airtime only after the wheels have actually left the road.
+        if (this.crestCd <= 0 && car.airHeight > .15) {
           this.crestCd = 3.6;
           this._award(car, 300, 9.0, c.crestAir, 'orange');
         }
@@ -218,14 +218,13 @@
   class MobileTouchController {
     constructor(callbacks) {
       this._cb = callbacks || {};
-      this.enabled = false;
+      this.defaultEnabled = !!window.matchMedia?.('(pointer: coarse)').matches;
+      this.enabled = this.defaultEnabled;
       this.autoGas = true;
       try {
         const saved = localStorage.getItem('hpt_mobile_ctrl');
         if (saved === '1' || saved === '0') {
           this.enabled = saved === '1';
-        } else if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
-          this.enabled = true;
         }
         const savedAg = localStorage.getItem('hpt_mobile_autogas');
         if (savedAg === '0' || savedAg === '1') this.autoGas = savedAg === '1';

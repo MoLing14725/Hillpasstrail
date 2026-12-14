@@ -394,17 +394,20 @@
     const parts = [
       makeCylPart(0, -0.55, 0.18, 0, 0.16, 0.12, 8, [0.26, 0.28, 0.29]),
       makeCurvedTube([[0,-0.4,0],[0,0.75,0],[0,1.98,0]], 0.068, 0.062, 8, [0.22, 0.24, 0.26]),
-      makeBoxPart(0, 1.62, -0.055, 0.92, 0.08, 0.06, [0.16, 0.18, 0.20]),
-      makeBoxPart(0, 1.32, -0.055, 0.92, 0.08, 0.06, [0.16, 0.18, 0.20]),
+      makeBoxPart(0, 1.62, 0.076, 0.92, 0.08, 0.06, [0.16, 0.18, 0.20]),
+      makeBoxPart(0, 1.32, 0.076, 0.92, 0.08, 0.06, [0.16, 0.18, 0.20]),
       makeCylPart(0, 1.98, 2.12, 0, 0.075, 0.075, 8, [2.2, 1.45, 0.35]),
     ];
-    const w=0.56, h=0.50, d=0.04, yc=1.62;
+    // Solid backing sits ahead of both brackets. The pole used to pierce
+    // the sign and its cap was accidentally sampling the arrow texture.
+    parts.push(makeBoxPart(0,1.62,0.121,1.15,1.03,0.04,[0.18,0.20,0.22]));
+    const w=0.56, h=0.50, d=0.156, yc=1.62;
     parts.push({
-      positions: [-w,yc-h,d, w,yc-h,d, w,yc+h,d, -w,yc+h,d,  w,yc-h,-d, -w,yc-h,-d, -w,yc+h,-d, w,yc+h,-d],
-      normals:   [0,0,1,0,0,1,0,0,1,0,0,1,  0,0,-1,0,0,-1,0,0,-1,0,0,-1],
-      uvs:       [0,1,1,1,1,0,0,0,  0,1,1,1,1,0,0,0],
-      colors:    [1,1,1,1,1,1,1,1,1,1,1,1,  0.32,0.34,0.36,0.32,0.34,0.36,0.32,0.34,0.36,0.32,0.34,0.36],
-      indices:   [0,1,2,0,2,3, 4,5,6,4,6,7],
+      positions: [-w,yc-h,d, w,yc-h,d, w,yc+h,d, -w,yc+h,d],
+      normals: [0,0,1,0,0,1,0,0,1,0,0,1],
+      uvs: [0,1,1,1,1,0,0,0],
+      colors: [1,1,1,1,1,1,1,1,1,1,1,1],
+      indices: [0,1,2,0,2,3],
     });
     return mergeParts(parts);
   }
@@ -1406,17 +1409,19 @@
         out float vTint;
         void main() {
           vec4 clipC = uViewProj * vec4(aInstA.xyz, 1.0);
-          if (clipC.w < -16.0 || abs(clipC.x) > clipC.w * 1.48 + 18.0 || (uMode == 3 && clipC.w > 68.0)) {
+          if (clipC.w < -16.0 || abs(clipC.x) > clipC.w * 1.48 + 18.0) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
           }
           float instDist = length(aInstA.xyz - uCamPos);
-          if (instDist > 285.0) {
+          // Use distance, not the changing camera heading, to cull gravel.
+          if (instDist > (uMode == 3 ? 68.0 : 285.0)) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
           }
           // Chunk Animator Anti-Pop-In: Ease-Out Cubic ground-anchored scale + gentle underground rise (locked 1:1 with leafCardsProg!)
-          float popLin = smoothstep(285.0, 218.0, instDist);
+          float popLin = uMode == 3 ? 1.0 - smoothstep(46.0, 68.0, instDist)
+                                    : 1.0 - smoothstep(218.0, 285.0, instDist);
           float easePop = 1.0 - pow(1.0 - popLin, 3.0);
           float cy = cos(aInstB.x), sy = sin(aInstB.x);
           vec3 p = vec3(aPos.x * aInstB.y, aPos.y, aPos.z * aInstB.y) * (aInstA.w * mix(0.02, 1.0, easePop));
@@ -1427,7 +1432,8 @@
           }
           vec3 rp = vec3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
           vec3 rn = normalize(vec3(aNrm.x * cy + aNrm.z * sy, aNrm.y, -aNrm.x * sy + aNrm.z * cy));
-          vWorldPos = rp + aInstA.xyz - vec3(0.0, 3.2 * (1.0 - easePop), 0.0);
+          float sink = uMode == 3 ? 0.09 : 3.2;
+          vWorldPos = rp + aInstA.xyz - vec3(0.0, sink * (1.0 - easePop), 0.0);
           vLocalPos = aPos;
           vNrm = rn; vUv = aUv; vCol = aCol; vTint = aInstB.w;
           // The chevron texture points right. Positive road yaw means left.
@@ -1585,9 +1591,9 @@
             N = normalize(N + vec3(rNrm.x, 0.0, rNrm.y) * (0.86 * (1.0 - snowCapMask * 0.85)) + snowNrm * snowCapMask);
             rough = mix(mix(mix(0.66, 0.86, moss), 0.42, wetRock), 0.88, snowCapMask);
             clearcoat = mix(mix((1.0 - moss) * 0.08, 0.24, wetRock), 0.03, snowCapMask);
-          } else if (uMode == 2 && vCol.r > 0.9) {
+          } else if (uMode == 2 && vCol.b > 0.9) {
             albedo = texture(uSignTex, vUv).rgb;
-            rough = 0.26;
+            rough = mix(0.36,0.68,smoothstep(14.0,65.0,length(vWorldPos-uCamPos)));
           } else if (uMode == 3) {
             // Natural wet earth-toned roadside gravel clods (eliminates dark black coal dots on puddles!)
             vec2 ruv = vWorldPos.xz * 0.72;
@@ -1874,6 +1880,7 @@
             litCol  = vec3(0.078, 0.185, 0.095);
           }
           vec3 col = mix(darkCol, litCol, smoothstep(0.32, 0.86, tex.r)) * leafLum;
+          col *= mix(vec3(1.0), vec3(0.14, 0.21, 0.36), uNight);
           float camD = length(vWorldPos - uCamPos);
           // Smooth atmospheric mist dissolve out to 480m so every distant hillside stays richly forested!
           if (camD > 480.0) discard;

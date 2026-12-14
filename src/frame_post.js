@@ -31,6 +31,8 @@
       this.viewMat = M4.create(); this.projMat = M4.create(); this.vpMat = M4.create();
       this.lightView = M4.create(); this.lightProj = M4.create(); this.lightVP = M4.create();
       this.camPos = [0, 3, -8]; this.carPos = [0, 0, 0]; this.carFwd = [0, 0, 1]; this.carRight = [-1, 0, 0];
+      this.carAxles = new Float32Array(4);
+      this.carAirHeight = 0;
       this.nearPlane = 0.25; this.farPlane = 1900.0;
       this.bloomMips = [];
       this._initShadowShaders();
@@ -197,10 +199,10 @@
         uniform vec3 uTyndallColor;
         uniform float uTyndallStrength;
         uniform vec2 uSunScreen;
+        uniform float uSunVisibility;
         uniform float uSsrOn;
         uniform float uTunnelFactor;
         uniform float uLensQuality;
-        uniform float uFilterId;
         uniform float uWetness;
         uniform float uRainLevel;
         uniform float uPauseBlur;
@@ -312,6 +314,8 @@
 
         // ACES Filmic Cinematic Tone Mapping (smooth highlight roll-off, rich shadows)
         vec3 acesFilm(vec3 x) {
+          // Negative radiance can fold back into bright, saturated hues on this curve.
+          x = max(x, vec3(0.0));
           const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
           return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
         }
@@ -512,7 +516,7 @@
           // 28-Tap IGN-Dithered Volumetric Tyndall Crepuscular God Rays + Atmospheric Refraction (30% faster, identical smoothness!)
           float outdoorFac = 1.0 - clamp(uTunnelFactor, 0.0, 1.0);
           if (outdoorFac > 0.02 && uTyndallStrength > 0.01) {
-            vec2 lightScreen = uSunScreen + vec2(sin(uTime * 0.08) * 0.025, 0.0);
+            vec2 lightScreen = uSunScreen;
             vec2 rayDelta = (lightScreen - vUv) * (1.0 / 28.0) * 0.84;
             vec2 rayUv = vUv + rayDelta * ign(gl_FragCoord.xy);
             float rayAccum = 0.0;
@@ -540,7 +544,9 @@
             // Richer cinematic crepuscular sun-shafts breaking through rain clouds
             col += tyndallCol * rayAccum * rayFalloff * depthScat * uTyndallStrength * 1.62 * outdoorFac;
             // Subtle horizon atmospheric refraction haze band (lifts distant misty valleys with Mie glow)
-            float horzBand = exp(-pow((vUv.y - 0.56) * 5.2, 2.0)) * smoothstep(26.0, 140.0, linZ);
+            // The lower 56% has negative offsets, undefined as the base of GLSL pow.
+            float offsetY = (vUv.y - 0.56) * 5.2;
+            float horzBand = exp(-offsetY * offsetY) * smoothstep(26.0, 140.0, linZ);
             col += tyndallCol * horzBand * uTyndallStrength * 0.16 * outdoorFac;
           }
           // Physically-Based Smooth Filmic Eye Adaptation Glare (silky non-blinding tunnel exit veil!)
@@ -568,7 +574,7 @@
           float tunnelRainDry = smoothstep(0.58, 0.06, clamp(uTunnelFactor, 0.0, 1.0));
           float wetDropMask = clamp((activeRain * 0.96 + uSplashDrop * 0.55) * tunnelRainDry * surfaceMask, 0.0, 1.0);
           // Dry sunny/golden dirty-lens & dusty-glass sun-glint energy
-          float drySunAmt = (1.0 - activeRain) * outdoorFac * surfaceMask;
+          float drySunAmt = (1.0 - activeRain) * outdoorFac * surfaceMask * uSunVisibility;
           float sunAlign = smoothstep(1.05, 0.06, length((vUv - uSunScreen) * vec2(1.18, 1.0)));
           float centerClear = mix(
             smoothstep(0.11, 0.34, length((vUv - vec2(0.50, 0.42)) * vec2(1.05, 1.32))),
@@ -650,39 +656,10 @@
           col = acesFilm(col * effExp + vec3(0.002));
 
           float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-          int fid = int(uFilterId + 0.5);
-          if (fid == 1) {
-            // VERDANT: Lush sunlit emerald-jade greens, warm ivory highlights, airy painterly clarity
-            col = mix(col, col * col * (3.0 - 2.0 * col), 0.16);
-            col *= mix(vec3(0.95, 1.02, 1.05), vec3(1.09, 1.06, 0.96), smoothstep(0.15, 0.78, lum));
-            col = mix(vec3(lum), col, 1.24);
-            col += vec3(0.015, 0.018, 0.008) * (1.0 - lum);
-          } else if (fid == 2) {
-            // GOLDEN: Classic print-film warm honey-amber midtones, nostalgic copper-gold autumn cinema
-            col = mix(col, col * col * (3.0 - 2.0 * col), 0.26);
-            col *= mix(vec3(0.94, 0.90, 0.86), vec3(1.16, 1.03, 0.82), smoothstep(0.10, 0.76, lum));
-            col = mix(vec3(lum), col, 1.14);
-          } else if (fid == 3) {
-            // CYBER: Neon-cinema inspired moody teal-cyan shadows + vibrant magenta/amber neon glow
-            col = mix(col, col * col * (3.0 - 2.0 * col), 0.34);
-            col *= mix(vec3(0.76, 0.98, 1.14), vec3(1.14, 0.94, 1.08), smoothstep(0.16, 0.74, lum));
-            col = mix(vec3(lum), col, 1.22);
-          } else if (fid == 4) {
-            // FILM: Classic analog film alpine vibrancy, crisp cobalt shadows, vivid wildflowers & teal livery
-            col = mix(col, col * col * (3.0 - 2.0 * col), 0.24);
-            col *= mix(vec3(0.88, 0.96, 1.08), vec3(1.06, 1.04, 0.98), smoothstep(0.12, 0.74, lum));
-            col = mix(vec3(lum), col, 1.28);
-          } else if (fid == 5) {
-            // NOIR: Dramatic high-contrast silver-slate rainy cinema with selective crimson/amber accent pop
-            float warmAccent = smoothstep(0.08, 0.28, col.r - max(col.g, col.b) * 0.78);
-            col = mix(col, col * col * (3.0 - 2.0 * col), 0.42);
-            col = mix(vec3(lum) * vec3(0.92, 0.96, 1.02), col * vec3(1.18, 0.96, 0.88), clamp(0.28 + warmAccent * 0.85, 0.0, 1.0));
-          } else {
-            // CINEMA (Default): Warm golden-ivory highlights balanced with deep emerald-teal shadows (never cold-gray!)
-            col = mix(col, col * col * (3.0 - 2.0 * col), 0.26);
-            col *= mix(vec3(0.91, 0.98, 1.04), vec3(1.10, 1.05, 0.95), smoothstep(0.14, 0.74, lum));
-            col = mix(vec3(lum), col, 1.18);
-          }
+          // CINEMA: warm ivory highlights and emerald-teal shadows.
+          col = mix(col, col * col * (3.0 - 2.0 * col), 0.26);
+          col *= mix(vec3(0.91, 0.98, 1.04), vec3(1.10, 1.05, 0.95), smoothstep(0.14, 0.74, lum));
+          col = mix(vec3(lum), col, 1.18);
           float vig = 1.0 - smoothstep(0.50, 1.02, rad) * 0.24;
           col *= vig;
 
@@ -712,7 +689,8 @@
           // Ultra-fine cinema film grain + blue-noise dithering (prevents sky banding & adds authentic filmic texture)
           float grain = (ign(gl_FragCoord.xy + fract(uTime * 1.37) * 91.0) - 0.5) * 0.014;
           float dither = grain + (ign(gl_FragCoord.xy + fract(uTime) * 37.0) - 0.5) / 255.0;
-          fragColor = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
+          vec3 result = clamp(col + dither, 0.0, 1.0);
+          fragColor = vec4(result, 1.0);
         }
       `);
     }
@@ -732,7 +710,8 @@
 
     setCustomOption(key, val) {
       if (key === 'dpr') {
-        this.dprOverride = (val === null || val === undefined) ? null : Math.max(0.6, Math.min(2.0, Number(val) || 1.0));
+        const scale = Number(val);
+        this.dprOverride = val == null || !Number.isFinite(scale) ? null : Math.max(0.5, Math.min(1.5, scale));
         this.resize(this.canvas.clientWidth || 1280, this.canvas.clientHeight || 720);
       } else if (key === 'shadowSize') {
         const sz = (val === null || val === undefined) ? null : Math.max(512, Math.min(4096, Number(val) || 2048));
@@ -784,8 +763,9 @@
 
     resize(cssW, cssH) {
       const effDpr = this.dprOverride !== null ? this.dprOverride : this.quality.dpr;
-      const w = Math.max(320, Math.round(cssW * effDpr));
-      const h = Math.max(200, Math.round(cssH * effDpr));
+      // Scale both axes equally, including half-resolution phone screens.
+      const w = Math.max(1, Math.round(cssW * effDpr));
+      const h = Math.max(1, Math.round(cssH * effDpr));
       const samples = Math.min(this.quality.msaa, this.maxSamples);
       if (this.resolveFBO && this.width === w && this.height === h && this.samples === samples) return;
       this.samples = samples;
@@ -897,6 +877,7 @@
       if (u.uCamPos) gl.uniform3fv(u.uCamPos, this.camPos);
       if (u.uLightDir) gl.uniform3fv(u.uLightDir, L.dir);
       if (u.uLightColor) gl.uniform3fv(u.uLightColor, L.color);
+      if (u.uNight) gl.uniform1f(u.uNight, L.night);
       if (u.uHemiSky) gl.uniform3fv(u.uHemiSky, L.hemiSky);
       if (u.uHemiGround) gl.uniform3fv(u.uHemiGround, L.hemiGround);
       if (u.uFogColor) gl.uniform3fv(u.uFogColor, L.fogColor);
@@ -908,6 +889,8 @@
       if (u.uCarPos) gl.uniform3fv(u.uCarPos, this.carPos);
       if (u.uCarFwd) gl.uniform3fv(u.uCarFwd, this.carFwd);
       if (u.uCarRight) gl.uniform3fv(u.uCarRight, this.carRight);
+      if (u.uCarAxles) gl.uniform4fv(u.uCarAxles, this.carAxles);
+      if (u.uCarAirHeight) gl.uniform1f(u.uCarAirHeight, this.carAirHeight);
       if (u.uWetness) gl.uniform1f(u.uWetness, L.wetness);
       if (u.uRainLevel) gl.uniform1f(u.uRainLevel, L.rainDensity);
       // Use reserved TEXTURE15 for uShadowMap so multi-biome PBR samplers (TEXTURE0..11) NEVER clobber real-time shadows!
@@ -978,19 +961,22 @@
       gl.uniform1f(cp.u.uNear, this.nearPlane);
       gl.uniform1f(cp.u.uFar, this.farPlane);
       if (cp.u.uTyndallColor) gl.uniform3fv(cp.u.uTyndallColor, PV.LIGHT.tyndallColor || [0.76, 0.84, 0.90]);
-      if (cp.u.uTyndallStrength) gl.uniform1f(cp.u.uTyndallStrength, PV.LIGHT.tyndallStrength ?? 0.44);
-      if (cp.u.uSunScreen) {
-        const ld = PV.LIGHT.dir || [-0.4, 0.45, 0.78];
-        const sx = Math.max(0.16, Math.min(0.84, 0.50 + ld[0] * 0.52));
-        const sy = Math.max(0.68, Math.min(0.95, 0.62 + ld[1] * 0.52));
-        gl.uniform2f(cp.u.uSunScreen, sx, sy);
-      }
+      // Project the light as a direction (w = 0) so turning the car moves
+      // the shafts with the sky and never mirrors the sun behind the driver.
+      const ld = PV.LIGHT.dir, vp = this.vpMat;
+      const w = vp[3] * ld[0] + vp[7] * ld[1] + vp[11] * ld[2];
+      const scale = 0.5 / Math.max(w, 0.15);
+      const sx = 0.5 + (vp[0] * ld[0] + vp[4] * ld[1] + vp[8] * ld[2]) * scale;
+      const sy = 0.5 + (vp[1] * ld[0] + vp[5] * ld[1] + vp[9] * ld[2]) * scale;
+      const visible = Math.max(0, Math.min(1, (w - 0.15) * 3)) * (1 - PV.LIGHT.night);
+      gl.uniform2f(cp.u.uSunScreen, sx, sy);
+      gl.uniform1f(cp.u.uSunVisibility, visible);
+      gl.uniform1f(cp.u.uTyndallStrength, PV.LIGHT.tyndallStrength * visible);
       const useSsr = this.ssrOverride !== null ? this.ssrOverride : this.quality.ssr;
       if (cp.u.uSsrOn) gl.uniform1f(cp.u.uSsrOn, useSsr ? 1.0 : 0.0);
       if (cp.u.uTunnelFactor) gl.uniform1f(cp.u.uTunnelFactor, tunnelFactor || 0.0);
       const effLens = this.lensOverride !== null ? this.lensOverride : (this.quality.lensQuality || 2.0);
       if (cp.u.uLensQuality) gl.uniform1f(cp.u.uLensQuality, effLens);
-      if (cp.u.uFilterId) gl.uniform1f(cp.u.uFilterId, PV.LIGHT.filterId || 0.0);
       if (cp.u.uWetness) gl.uniform1f(cp.u.uWetness, PV.LIGHT.wetness !== undefined ? PV.LIGHT.wetness : 0.88);
       if (cp.u.uRainLevel) gl.uniform1f(cp.u.uRainLevel, PV.LIGHT.rainDensity !== undefined ? PV.LIGHT.rainDensity : 0.65);
       if (cp.u.uPauseBlur) gl.uniform1f(cp.u.uPauseBlur, pauseBlur || 0.0);

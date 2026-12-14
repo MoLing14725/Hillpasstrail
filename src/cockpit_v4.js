@@ -19,7 +19,8 @@
     firewallZ: -0.95,
     driverX: -0.34,
     coDriverX: 0.34,
-    wheelCenter: [-0.34, 0.665, -0.15],
+    // Keep the live speed and boost readouts inside the wheel opening.
+    wheelCenter: [-0.34, 0.681, -0.15],
     wheelTiltX: -0.25,
     wheelRadius: 0.160,
     dashDisplay: [-0.34, 0.728, -0.425],
@@ -176,7 +177,8 @@
         const vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
         let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
         const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
-        const wn = this._xformNrm([nx, ny, nz], rot);
+        // Bevel indices wind a,c,b: their outward normal is the reverse of ab × ad.
+        const wn = this._xformNrm([-nx, -ny, -nz], rot);
         const base = this.pos.length / 3;
         const quad = [a, b, c, d];
         const uvs = [[0, 1], [1, 1], [1, 0], [0, 0]];
@@ -252,7 +254,8 @@
       for (let r = 0; r < rings - 1; r++) {
         for (let i = 0; i < segs; i++) {
           const a = base + r * stride + i, b = a + stride;
-          this.idx.push(a, b, a + 1, a + 1, b, b + 1);
+          if (pts2d[r][0] > 0) this.idx.push(a, b, a + 1);
+          if (pts2d[r+1][0] > 0) this.idx.push(a + 1, b, b + 1);
         }
       }
     }
@@ -390,7 +393,7 @@
         }
         for (let i = 0; i < segs; i++) {
           const a = b + i, c = b + ringCount + i;
-          this.idx.push(a, a + 1, c, a + 1, c + 1, c);
+          this.idx.push(a, c, a + 1, a + 1, c, c + 1);
         }
       };
       const outB = [], outF = [], inF = [], inB = [];
@@ -663,20 +666,20 @@
       g.fillText(pl.t, pl.x + 64, pl.y + 33);
     }
 
-    // Region 5 [0..512, 320..512]: A-Pillar RALLY STAGE 22 / APEX-R Wrap Decals (Left beige/black, Right orange/black)
+    // Region 5 [0..512, 320..512]: shared A-pillar wrap decals
     // Left A-pillar wrap [0..256, 320..512]
     g.fillStyle = '#d4b483'; g.fillRect(0, 320, 256, 86);
     g.fillStyle = '#121820'; g.fillRect(0, 406, 256, 106);
     g.fillStyle = '#11151c'; g.font = '900 32px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText('RALLY', 128, 350);
-    g.font = '800 18px Consolas, monospace'; g.fillText('STAGE 22', 128, 384);
+    g.font = '800 18px Consolas, monospace'; g.fillText('HILL PASS', 128, 384);
     g.fillStyle = '#f1f5f9'; g.font = 'italic 900 28px Arial, sans-serif';
     g.fillText('APEX-R', 128, 460);
     // Right A-pillar wrap [256..512, 320..512]
     g.fillStyle = '#d95d1e'; g.fillRect(256, 320, 256, 86);
     g.fillStyle = '#121820'; g.fillRect(256, 406, 256, 106);
     g.fillStyle = '#ffffff'; g.font = '900 28px Arial, sans-serif';
-    g.fillText('RALLY 22', 384, 362);
+    g.fillText('RALLY', 384, 362);
     g.fillStyle = '#f1f5f9'; g.font = 'italic 900 26px Arial, sans-serif';
     g.fillText('APEX-R', 384, 460);
 
@@ -827,7 +830,7 @@
     // 4. CARBON CENTER TUNNEL + SHIFTER BASE + HANDBRAKE BASE + CONTROLS
     // =====================================================================
     // Cabin floorpan + firewall bulkhead + transmission tunnel
-    g.addBox(1.36, 0.024, 1.80, [0, -0.012, -0.06], null, 3);
+    g.addBox(1.36, 0.024, 2.46, [0, -0.012, 0.27], null, 3);
     g.addBox(1.36, 0.72, 0.03, [0, 0.36, C.firewallZ], null, 2);
     g.addBox(0.228, 0.245, 0.84, [0.03, 0.122, -0.10], null, 1);
     g.addBox(0.222, 0.165, 0.032, [0.048, 0.322, -0.436], [-0.18, 0, 0], 1);
@@ -853,19 +856,24 @@
     // 5. STAGE BLUE TUBULAR ROLL CAGE + FOAM PADDING + DECAL SLEEVES + MIRROR
     // =====================================================================
     const R = C.cageMainR, rSub = C.cageSubR;
+    // Match the rear bracing seen through the back glass in the chase view.
+    g.addBox(0.54, 0.16, 0.34, [0, 0.71, 1.04], null, 6);
     for (const side of [-1, 1]) {
+      g.addTubePath([[side * 0.48, 1.05, 0.30], [-side * 0.48, 0.69, 1.18]], 0.028, 1, 8, 10);
+      g.addTubePath([[side * 0.48, 1.05, 0.30], [side * 0.52, 0.69, 1.18]], 0.026, 1, 8, 6);
+      g.addTubePath([[side * 0.48, 1.11, 0.30], [side * 0.50, 0.00, 0.30]], R, 1, 8, 9);
       g.addBox(0.10, 0.010, 0.13, [side * 0.59, 0.005, -0.68], null, 9);
       // A-pillar + roof rail continuous tube
       g.addTubePath([
         [side * 0.59, 0.01, -0.68], [side * 0.59, 0.48, -0.66],
         [side * 0.565, 0.72, -0.60], [side * 0.49, 1.04, -0.27],
-        [side * 0.475, 1.095, -0.17], [side * 0.485, 1.11, 0.40],
+        [side * 0.475, 1.095, -0.17], [side * 0.478, 1.105, 0.01], [side * 0.485, 1.11, 0.40],
       ], R, 26, 12, 9);
       // Upper A-pillar STAGE black foam sleeve
       g.addTubePath([
         [side * 0.505, 0.98, -0.33], [side * 0.49, 1.04, -0.27], [side * 0.475, 1.095, -0.17],
       ], R + 0.010, 10, 10, 3);
-      // A-pillar RALLY STAGE 22 / APEX-R decal patch hugging inner A-pillar tube cleanly
+      // A-pillar RALLY / APEX-R decal patch hugging inner A-pillar tube cleanly
       const decPos = [side * 0.514, 0.855, -0.442];
       const decRot = [-0.66, side === -1 ? 0.42 : -0.42, side * 0.14];
       d.addQuad(0.038, 0.165, decPos, decRot, side === -1 ? 0.0 : 0.25, 0.625, side === -1 ? 0.25 : 0.50, 1.0, 0.10);
@@ -919,7 +927,7 @@
     // 6A. Full Curved Enclosed Roof Headliner (interior matte Alcantara) + Exterior Teal Roof Cap
     // Airtight welded ceiling extending past A-pillars & cant-rails (ZERO roof separation or sky leak!)
     const roofSegs = 16;
-    const roofZRows = [-0.36, -0.22, -0.02, 0.28, 0.68];
+    const roofZRows = [-0.36, -0.22, -0.02, 0.28, 0.68, 1.50];
     const roofGrid = roofZRows.map((z) => {
       const row = [];
       const halfW = z < -0.16 ? 0.595 : 0.625;
@@ -950,8 +958,8 @@
       hdrBot.push([x, C.roofY - 0.072 + arch, -0.315]);
       sunBot.push([x, C.roofY - 0.132 + arch * 0.85, -0.372]);
     }
-    g.addLoftStrip(hdrTop, hdrBot, 3, false);     // Black matte header trim & weatherstrip seal facing driver
-    g.addLoftStrip(hdrBot, sunBot, 2, false);     // Matte dark charcoal RALLY sun-strip banner facing driver
+    g.addLoftStrip(hdrTop, hdrBot, 3, true);     // Black matte header trim & weatherstrip seal facing driver
+    g.addLoftStrip(hdrBot, sunBot, 2, true);     // Matte dark charcoal RALLY sun-strip banner facing driver
     // Overhead roll-cage billet clamp collars on header crossbar
     for (const cx of [-0.36, 0.36]) g.addCylinder(0.028, 0.028, 0.032, 12, [cx, 1.090, -0.232], [0, 0, Math.PI / 2], 6);
     // Overhead Rally Roof Vent Console & Interior Dome Switch Pod
@@ -990,6 +998,10 @@
     for (const side of [-1, 1]) {
       g.addBox(0.024, 0.54, 1.10, [side * (W - 0.018), 0.375, -0.11], [0, 0, side * 0.06], 1);
       g.addBox(0.048, 0.040, 1.16, [side * (W - 0.030), beltY - 0.004, -0.11], null, 3);
+      // The moving chase camera can see behind the B pillars on its way to the seat.
+      g.addBox(0.034, 0.66, 1.06, [side * 0.663, 0.33, 0.97], null, 1);
+      g.addBox(0.048, 0.04, 1.03, [side * 0.650, beltY - 0.004, 0.985], null, 3);
+      g.addBox(0.068, 0.064, 0.95, [side * 0.555, C.roofY - 0.032, 1.025], null, 0);
       const hx = side * (W - 0.036);
       // Door handle cup & pull lever + window crank
       g.addBox(0.016, 0.068, 0.116, [hx, 0.52, -0.22], null, 2);
@@ -1008,12 +1020,14 @@
         [side * 0.660, beltY + 0.012, -0.34],
         [side * 0.660, beltY + 0.012,  0.00],
         [side * 0.658, beltY + 0.012,  0.34],
+        [side * 0.658, beltY + 0.012,  1.50],
       ];
       const winTop = [
         [side * 0.630, 0.785, -0.61],
         [side * 0.555, 1.075, -0.31],
         [side * 0.538, C.roofY - 0.025, 0.02],
         [side * 0.545, C.roofY - 0.025, 0.34],
+        [side * 0.545, C.roofY - 0.025, 1.50],
       ];
       glass.addLoftStrip(winBot, winTop, 19, side === -1);
 
@@ -1049,6 +1063,8 @@
       wsTop.push([u * 0.525, C.roofY - 0.065 + curve * 1.05, -0.315 - curve * 0.55]);
     }
     glass.addLoftStrip(wsBot, wsTop, 20, true);
+    // The driver sees this pane rather than the exterior shell's glass.
+    const inCar = ([x,y,z]) => [-x, y + PV.COCKPIT_V4_ALIGN.yOff, -z + PV.COCKPIT_V4_ALIGN.zOff];
 
     // =====================================================================
     // 7. FLOOR-MOUNTED DRILLED ALUMINUM PEDALS & RED STAGE FIRE EXTINGUISHER
@@ -1075,6 +1091,7 @@
       consoleDecalsGeo: d.toData(),
       dashLcdGeo: lcd.toData(),
       glassGeo: glass.toData(),
+      windshield: [wsBot[6], wsTop[6], wsBot[0]].map(inCar),
     };
   }
 
@@ -1183,6 +1200,7 @@
       this.consoleDecalsMesh = PV.createMesh(gl, st.consoleDecalsGeo);
       this.dashLcdMesh = PV.createMesh(gl, st.dashLcdGeo);
       this.glassMesh = PV.createMesh(gl, st.glassGeo);
+      this.windshield = st.windshield;
 
       this.wheelSolidMesh = PV.createMesh(gl, sw.solidGeo);
       this.wheelDecalMesh = PV.createMesh(gl, sw.decalGeo);
@@ -1216,12 +1234,13 @@
       this._subMat = PV.M4.create();
       this._lastDrawTime = 0;
       this._lastDashTick = -1;
-      this._lastGear = '4';
+      this._dtReuse = PV.getDrivetrainTelemetry(null);
+      this._lastGear = this._dtReuse.gearLabel;
       this._shiftPulse = 0.0;
       this._hbPull = 0.0;
 
       this._initShaders();
-      this.updateTelemetry(0.68, '4', 120, false);
+      this.updateTelemetry(this._dtReuse, false);
     }
 
     _initShaders() {
@@ -1395,7 +1414,7 @@
       `);
     }
 
-    updateTelemetry(rpmNorm, gear, speedKmh, boosting, simTime, sectorCount) {
+    updateTelemetry({ rpmNorm, rpm, gearLabel: gear, kmh: speedKmh, boostPct, unlimited, manual }, boosting, simTime, sectorCount) {
       const ctx = this.dashCtx;
       if (ctx) {
         // Top Redline Shift-Light LED Strip (flashes vivid cyan/amber/crimson above 84% RPM!)
@@ -1432,23 +1451,22 @@
           ctx.fillText(String(n), cx + Math.cos(a) * (rInner - 28), cy + Math.sin(a) * (rInner - 28));
         }
         ctx.fillStyle = '#ffffff'; ctx.font = '900 185px Arial, sans-serif'; ctx.fillText(String(gear), 430, 290);
-        ctx.fillStyle = '#94a3b8'; ctx.font = '700 22px Consolas, monospace'; ctx.fillText('SEQ GEAR', 430, 398);
+        ctx.fillStyle = '#94a3b8'; ctx.font = '700 22px Consolas, monospace'; ctx.fillText(manual ? 'MANUAL' : 'AUTO', 430, 398);
 
         ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)'; ctx.lineWidth = 3; ctx.strokeRect(595, 290, 225, 130);
-        ctx.fillStyle = '#f8fafc'; ctx.font = '800 84px Consolas, monospace'; ctx.textAlign = 'right';
-        ctx.fillText(String(Math.round(speedKmh)), 802, 355);
+        ctx.fillStyle = '#f8fafc'; ctx.font = '800 104px Consolas, monospace'; ctx.textAlign = 'right';
+        ctx.fillText(String(Math.round(speedKmh)), 802, 345);
         ctx.fillStyle = '#94a3b8'; ctx.font = '700 26px Arial, sans-serif'; ctx.fillText('km/h', 802, 404);
 
-        ctx.strokeStyle = '#334155'; ctx.lineWidth = 2; ctx.strokeRect(720, 145, 36, 120);
-        const barH = Math.round(112 * Math.min(1, rpmNorm * 1.1));
-        ctx.fillStyle = boosting ? '#f97316' : '#22c55e';
-        ctx.fillRect(724, 145 + (116 - barH), 28, barH);
-        ctx.fillStyle = '#94a3b8'; ctx.font = '700 18px Consolas, monospace'; ctx.textAlign = 'center'; ctx.fillText('THR', 738, 128);
-
-        const barVal = (0.45 + rpmNorm * (boosting ? 1.85 : 1.40)).toFixed(2);
-        ctx.fillStyle = boosting ? '#fb923c' : '#38bdf8'; ctx.font = '700 28px Consolas, monospace'; ctx.textAlign = 'left';
-        ctx.fillText(barVal, 605, 198);
-        ctx.fillStyle = '#64748b'; ctx.font = '700 18px Consolas, monospace'; ctx.fillText('BAR', 605, 226);
+        // Charge lives on the physical dash when the chase cluster is hidden.
+        const chargeColor = boosting ? '#adfaff' : '#69e0ed';
+        ctx.fillStyle = chargeColor; ctx.font = '800 32px Arial, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('BOOST', 726, 112);
+        ctx.font = '900 76px Arial, sans-serif';
+        ctx.fillText(unlimited ? '∞' : boostPct + '%', 726, 176);
+        ctx.fillStyle = '#263743'; ctx.fillRect(634, 228, 184, 28);
+        ctx.fillStyle = chargeColor; ctx.fillRect(634, 228, 184 * boostPct / 100, 28);
+        ctx.textAlign = 'left';
 
         const leds = [
           { y: 155, col: '#f59e0b', txt: 'ALS' }, { y: 215, col: '#ef4444', txt: 'OIL' },
@@ -1478,8 +1496,8 @@
         og.fillStyle = '#06121c'; og.fillRect(0, 0, 128, 48);
         og.fillStyle = boosting ? '#fb923c' : '#38bdf8';
         og.font = '900 26px Consolas, monospace'; og.textAlign = 'center'; og.textBaseline = 'middle';
-        const rpmK = (1.6 + rpmNorm * 6.4).toFixed(1);
-        og.fillText(`${gear === 'R' ? gear : 'G' + gear} ${rpmK}K`, 64, 25);
+        const rpmK = (rpm / 1000).toFixed(1);
+        og.fillText(`${gear === 'R' || gear === 'N' ? gear : (manual ? 'M' : 'D') + gear} ${rpmK}K`, 64, 25);
         const gl = this.gl;
         gl.bindTexture(gl.TEXTURE_2D, this.oledTex);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.oledCanvas);
@@ -1499,8 +1517,7 @@
 
     draw(renderer, car, time, sectorCount) {
       const gl = this.gl;
-      if (!this._dtReuse) this._dtReuse = {};
-      const dtInfo = PV.getDrivetrainTelemetry ? PV.getDrivetrainTelemetry(car, this._dtReuse) : { kmh: (car.speed || 0) * 3.6, gearLabel: '4', rpmNorm: 0.55 };
+      const dtInfo = PV.getDrivetrainTelemetry(car, this._dtReuse);
       const kmh = Math.round(dtInfo.kmh);
       const gear = dtInfo.gearLabel;
       const rpmNorm = dtInfo.rpmNorm;
@@ -1514,11 +1531,14 @@
       // Dirty-checked telemetry upload (zero redundant 1024x512 canvas redraws when unchanged!)
       const tick = Math.floor(time * 20);
       const dirty = this._lastKmh !== kmh || Math.abs(this._lastRpmTex - rpmNorm) > 0.02 ||
+        this._lastCharge !== dtInfo.boostPct || this._lastUnlimited !== dtInfo.unlimited ||
         Math.floor(tick / 4) !== Math.floor(this._lastDashTick / 4);
-      if (this._lastGearTex !== gear || this._lastBoost !== car.boosting || (dirty && tick !== this._lastDashTick)) {
+      if (this._lastManual !== dtInfo.manual || this._lastGearTex !== gear || this._lastBoost !== car.boosting || (dirty && tick !== this._lastDashTick)) {
+        this._lastManual = dtInfo.manual;
         this._lastKmh = kmh; this._lastGearTex = gear; this._lastRpmTex = rpmNorm;
+        this._lastCharge = dtInfo.boostPct; this._lastUnlimited = dtInfo.unlimited;
         this._lastBoost = car.boosting; this._lastDashTick = tick;
-        this.updateTelemetry(rpmNorm, gear, kmh, !!car.boosting, time, sectorCount);
+        this.updateTelemetry(dtInfo, !!car.boosting, time, sectorCount);
       }
 
       // Compute root matrix = car.modelMat * T(0, yOff, zOff) * Ry(PI)

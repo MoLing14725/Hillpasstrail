@@ -30,7 +30,7 @@
       this.gl = gl;
       this.tex = textures;
       const makePool = (n, life, size) => Array.from({ length: n }, () => ({
-        alive: false, x:0, y:0, z:0, vx:0, vy:0, vz:0, age:0, life, size, rot:0,
+        alive: false, x:0, y:0, z:0, vx:0, vy:0, vz:0, age:0, life, size, rot:0, dust:0, opacity:1,
       }));
       this.splashParts = makePool(MAX_SPLASH, 0.22, 0.18);
       this.mistParts   = makePool(MAX_MIST,   0.36, 0.38);
@@ -161,14 +161,17 @@
         uniform mat4 uViewProj;
         uniform vec3 uCamRight;
         uniform vec3 uCamUp;
+        uniform vec3 uTint;
         out vec2 vUv;
         out float vAlpha;
+        out vec3 vTint;
         void main() {
           float c = cos(aInstB.x), s = sin(aInstB.x);
           vec2 p = vec2(aPos.x * aInstB.z, aPos.y) * aInstA.w;
           vec2 rp = vec2(p.x * c - p.y * s, p.x * s + p.y * c);
           vec3 wp = aInstA.xyz + uCamRight * rp.x + uCamUp * rp.y;
           vUv = aUv; vAlpha = aInstB.y;
+          vTint = mix(uTint, vec3(.62, .42, .24), aInstB.w);
           gl_Position = uViewProj * vec4(wp, 1.0);
         }
       `, `#version 300 es
@@ -176,13 +179,13 @@
         in vec2 vUv;
         in float vAlpha;
         uniform sampler2D uTex;
-        uniform vec3 uTint;
+        in vec3 vTint;
         out vec4 fragColor;
         void main() {
           vec4 t = texture(uTex, vUv);
           float a = t.a * vAlpha;
           if (a < 0.02) discard;
-          fragColor = vec4(t.rgb * uTint, a);
+          fragColor = vec4(t.rgb * vTint, a);
         }
       `);
 
@@ -298,6 +301,54 @@
       this.splashDropEnergy = Math.min(0.85, this.splashDropEnergy + 0.56);
     }
 
+    // One fan per contact patch. Reuse the existing instanced spray, mist
+    // and debris pools so a hard landing adds no draw pass or new textures.
+    spawnLanding(car, qualityScale, frameOffset = 0) {
+      const hit = car.landingImpact;
+      if (hit < .05) return;
+      const wet = Math.max(car.roadWetness, car.fordDepth);
+      const loose = car.surfaceType === 'gravel' || car.surfaceType === 'mud';
+      const dust = loose ? 1 - wet : 0;
+      const density = hit * qualityScale;
+      const plumes = Math.ceil((car.surfaceType === 'tarmac' ? 3 : 7) * density);
+      const drops = Math.round(14 * wet * density);
+      const chips = loose ? Math.round(5 * density) : 0;
+      for (let wheel = 0; wheel < 4; wheel++) {
+        const side = wheel % 2 ? -1 : 1;
+        for (let i = 0; i < plumes; i++) {
+          const p = this._spawnMist(car, wheel, true);
+          p.age = -frameOffset;
+          p.dust = dust;
+          p.opacity = (1.5 + 3.2 * hit) * (1 - .55 * PV.LIGHT.night);
+          p.life = .15 + .12 * hit + .06 * Math.random();
+          p.size = .30 + .4 * hit + .42 * Math.random();
+          // Vary the forward carry so the cloud stretches down the track.
+          const carry = car.vLong * (.26 - .58 * (i + Math.random()) / plumes);
+          const out = side * hit * (1 + Math.random() * 6);
+          p.vx += car.right[0] * out + car.fwd[0] * carry;
+          p.vz += car.right[2] * out + car.fwd[2] * carry;
+          p.vy += hit * (.6 + Math.random() * 1.5);
+        }
+        for (let i = 0; i < drops; i++) {
+          const p = this._spawnSplash(car, wheel, true);
+          p.age = -frameOffset;
+          const out = side * hit * (1 + Math.random() * 5);
+          p.vx += car.right[0] * out;
+          p.vz += car.right[2] * out;
+          p.vy += hit * (1 + Math.random() * 3);
+          p.size *= 1 + hit * .75;
+          p.life += hit * .07;
+        }
+        for (let i = 0; i < chips; i++) {
+          const p = this._spawnMud(car, wheel);
+          p.age = -frameOffset;
+          p.size *= .55;
+          p.vy *= .65 + hit * .65;
+        }
+        if (car.fordDepth > .18 || car.puddleIntensity > .18) this._spawnRipple(car, wheel);
+      }
+    }
+
     _spawnSplash(car, wheelIdx, puddleBoost) {
       const p = this.splashParts[this.sCur];
       this.sCur = (this.sCur + 1) % MAX_SPLASH;
@@ -324,11 +375,13 @@
       p.vx = car.fwd[0] * carryFwd + car.right[0] * outSpd;
       p.vy = upSpd;
       p.vz = car.fwd[2] * carryFwd + car.right[2] * outSpd;
+      return p;
     }
 
     _spawnMist(car, wheelIdx, puddleBoost) {
       const p = this.mistParts[this.mCur];
       this.mCur = (this.mCur + 1) % MAX_MIST;
+      p.dust = 0; p.opacity = 1;
       const wp = car.getWheelWorldPos(wheelIdx, this._wheelPos);
       const side = (wheelIdx % 2 === 0) ? 1 : -1;
       const depthFac = Math.max(0.30, car.puddleIntensity || 0.45);
@@ -348,6 +401,7 @@
       p.vx = car.fwd[0] * carryFwd + car.right[0] * outSpd;
       p.vy = 0.42 + driftFac * 0.22 + Math.random() * 0.24;
       p.vz = car.fwd[2] * carryFwd + car.right[2] * outSpd;
+      return p;
     }
 
     _spawnRipple(car, wheelIdx) {
@@ -358,7 +412,7 @@
       p.life = 0.42 + Math.random() * 0.16;
       p.size = 0.32 + Math.random() * 0.18;
       p.rot = 0;
-      p.x = wp[0]; p.y = car.altitude + 0.03; p.z = wp[2];
+      p.x = wp[0]; p.y = car.altitude + 0.03 + car.fordDepth * .14; p.z = wp[2];
       p.vx = 0; p.vy = 0; p.vz = 0;
     }
 
@@ -380,6 +434,7 @@
       p.vx = -car.fwd[0] * backSpd + car.right[0] * outSpd;
       p.vy = 2.45 + Math.random() * 1.35;
       p.vz = -car.fwd[2] * backSpd + car.right[2] * outSpd;
+      return p;
     }
 
     // Preserve the authored 60 Hz spray density per second at any refresh rate.
@@ -395,7 +450,7 @@
       const drifting = Math.abs(car.driftAngle) > 0.12;
       const qS = qualityScale || 1.0;
 
-      if (car.speed > 5.0 && car.roadWetness > 0) {
+      if (!car.airborne && car.speed > 5.0 && car.roadWetness > 0) {
         const wet = car.roadWetness;
         const depthMul = 0.45 + 0.75 * car.puddleIntensity;
         const sRate = Math.max(2, Math.round((((car.inPuddle ? 8 : 3) + (drifting ? 5 : 0)) * depthMul) * qS));
@@ -417,7 +472,7 @@
         const mud = this._emitCount('mud', mudRate * wet, cDt);
         for (let i = 0; i < mud; i++) this._spawnMud(car, 2 + this.dCur % 2);
         if (car.inPuddle && car.speed > 24.0) {
-          this.splashDropEnergy = Math.min(0.68, this.splashDropEnergy + cDt * 0.42);
+          this.splashDropEnergy = Math.min(0.68, this.splashDropEnergy + cDt * (1.52 + 1.25 * car.fordDepth));
         }
       }
       this.splashDropEnergy = Math.max(0, this.splashDropEnergy - cDt * 1.32);
@@ -426,21 +481,23 @@
         let active = 0;
         for (const p of parts) {
           if (!p.alive) continue;
+          // Landing particles can be born partway through a physics frame.
+          const step = p.age < 0 ? cDt + p.age : cDt;
           p.age += cDt;
           if (p.age >= p.life) { p.alive = false; continue; }
-          p.vy -= grav * cDt;
-          p.x += p.vx * cDt; p.y += p.vy * cDt; p.z += p.vz * cDt;
+          p.vy -= grav * step;
+          p.x += p.vx * step; p.y += p.vy * step; p.z += p.vz * step;
           if (maxH !== null && p.y > maxH) p.y = maxH;
           if (p.y < car.altitude + 0.02) p.y = car.altitude + 0.02;
-          p.rot += 2.6 * cDt;
+          p.rot += 2.6 * step;
           const t = p.age / p.life;
           const o = active * 4;
           mesh.dataA[o] = p.x; mesh.dataA[o+1] = p.y; mesh.dataA[o+2] = p.z;
           mesh.dataA[o+3] = p.size * (0.72 + t * 0.58);
           mesh.dataB[o] = p.rot;
-          mesh.dataB[o+1] = Math.sin(Math.pow(t, 0.65) * Math.PI) * alphaMax;
+          mesh.dataB[o+1] = Math.sin(Math.pow(t, 0.65) * Math.PI) * alphaMax * p.opacity;
           mesh.dataB[o+2] = stretchX;
-          mesh.dataB[o+3] = 0;
+          mesh.dataB[o+3] = p.dust;
           active++;
         }
         mesh.upload(active);

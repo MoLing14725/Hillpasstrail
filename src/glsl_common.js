@@ -1,36 +1,15 @@
 // === glsl_common.js ===
 // Anime Form & Clean Color Economy + Realistic Rainy Lighting, Materials, Space & Density
-// Key Light: [-0.46, 0.62, 0.63] (cool overcast blue-grey), Separated Sky/Ground Bounce,
+// Continuous daylight and moonlight, separated sky and ground bounce,
 // 50m Clear-Zone Distance/Valley Fog, Short Subtle Red Tail-Light Reflection (No Fire-Streak!)
 (function (global) {
   'use strict';
 
   const PV = (global.PV = global.PV || {});
 
-  PV.LIGHT = {
-    dir: [-0.38, 0.56, 0.73],
-    // Crisp alpine cel-anime directional light (clean bright cloud-break daylight, no overexposure)
-    color: [1.14, 1.20, 1.28],
-    // Separated clear cerulean sky ambient (B > G > R) vs rich damp earth bounce
-    hemiSky: [0.30, 0.46, 0.66],
-    hemiGround: [0.11, 0.12, 0.10],
-    fogColor: [0.42, 0.58, 0.75],
-    skyZenith: [0.10, 0.28, 0.58],
-    skyHorizon: [0.50, 0.68, 0.86],
-    cloudBright: [0.94, 0.97, 1.00],
-    cloudDark: [0.18, 0.28, 0.42],
-    exposure: 0.78,
-    rainDensity: 1.48,
-    rainOpacity: 1.38,
-  };
-  {
-    const d = PV.LIGHT.dir, l = Math.hypot(d[0], d[1], d[2]);
-    d[0]/=l; d[1]/=l; d[2]/=l;
-  }
   PV.WEATHER_PRESETS = {
     drizzle: {
       label: 'DRIZZLE',
-      dir: [-0.40, 0.48, 0.78],
       color: [1.14, 1.13, 1.10],
       hemiSky: [0.25, 0.34, 0.44],
       hemiGround: [0.068, 0.078, 0.056],
@@ -48,7 +27,6 @@
     },
     overcast: {
       label: 'RAIN',
-      dir: [-0.36, 0.54, 0.76],
       color: [1.04, 1.07, 1.12],
       hemiSky: [0.22, 0.31, 0.40],
       hemiGround: [0.055, 0.068, 0.048],
@@ -66,7 +44,6 @@
     },
     storm_break: {
       label: 'GODRAY',
-      dir: [-0.44, 0.42, 0.79],
       color: [1.18, 1.12, 1.02],
       hemiSky: [0.24, 0.31, 0.40],
       hemiGround: [0.075, 0.080, 0.062],
@@ -84,7 +61,6 @@
     },
     downpour: {
       label: 'STORM',
-      dir: [-0.30, 0.60, 0.74],
       color: [0.78, 0.84, 0.90],
       hemiSky: [0.20, 0.25, 0.31],
       hemiGround: [0.052, 0.060, 0.050],
@@ -102,7 +78,6 @@
     },
     dusk: {
       label: 'DUSK',
-      dir: [-0.52, 0.26, 0.81],
       color: [1.26, 0.92, 0.68],
       hemiSky: [0.22, 0.26, 0.38],
       hemiGround: [0.070, 0.062, 0.058],
@@ -120,7 +95,6 @@
     },
     dawn: {
       label: 'DAWN',
-      dir: [0.48, 0.24, 0.84],
       color: [1.32, 1.08, 0.78],
       hemiSky: [0.28, 0.34, 0.44],
       hemiGround: [0.085, 0.078, 0.062],
@@ -138,7 +112,6 @@
     },
     goldmist: {
       label: 'GOLDMIST',
-      dir: [-0.46, 0.28, 0.84],
       color: [1.38, 1.08, 0.66],
       hemiSky: [0.30, 0.32, 0.38],
       hemiGround: [0.095, 0.080, 0.055],
@@ -156,7 +129,6 @@
     },
     clear: {
       label: 'CLEAR',
-      dir: [-0.42, 0.58, 0.70],
       color: [1.28, 1.22, 1.12],
       hemiSky: [0.28, 0.44, 0.66],
       hemiGround: [0.10, 0.105, 0.075],
@@ -174,7 +146,6 @@
     },
     mist: {
       label: 'MIST',
-      dir: [-0.38, 0.46, 0.80],
       color: [1.10, 1.08, 1.04],
       hemiSky: [0.26, 0.34, 0.42],
       hemiGround: [0.075, 0.085, 0.068],
@@ -192,88 +163,80 @@
     },
   };
 
-  // Decoupled Time-of-Day Presets (CK42BB/procedural-weather-threejs inspired!)
-  PV.TIME_PRESETS = {
-    morning:  { label: 'MORNING',  dir: [ 0.46, 0.38, 0.80], tint: [1.12, 1.04, 0.92], skyTint: [1.06, 1.04, 0.98], exp: 0.92, tyndall: 1.15 },
-    noon:     { label: 'NOON',     dir: [-0.36, 0.64, 0.68], tint: [1.04, 1.04, 1.04], skyTint: [1.00, 1.04, 1.08], exp: 0.90, tyndall: 1.00 },
-    golden:   { label: 'GOLDEN',   dir: [-0.52, 0.24, 0.82], tint: [1.32, 0.96, 0.62], skyTint: [1.22, 0.92, 0.68], exp: 0.92, tyndall: 1.48 },
-    dusk:     { label: 'DUSK',     dir: [-0.56, 0.18, 0.81], tint: [1.24, 0.78, 0.60], skyTint: [1.05, 0.74, 0.84], exp: 0.94, tyndall: 1.32 },
-    bluehour: { label: 'NIGHT',    dir: [-0.30, 0.26, 0.92], tint: [0.58, 0.72, 1.18], skyTint: [0.42, 0.56, 0.96], exp: 1.04, tyndall: 0.72 },
-    dawn:     { label: 'DAWN',     dir: [ 0.50, 0.22, 0.84], tint: [1.28, 0.98, 0.76], skyTint: [1.18, 0.96, 0.88], exp: 0.92, tyndall: 1.42 },
-  };
-
-  // 6 Artist-Tuned Filmic Color-Grade Filter Presets (breaks cold-gray monotony!)
-  PV.FILTER_PRESETS = {
-    cinema: { id: 0, label: 'CINEMA' },
-    verdant: { id: 1, label: 'VERDANT' },
-    golden: { id: 2, label: 'GOLDEN' },
-    cyber:  { id: 3, label: 'CYBER'  },
-    film:    { id: 4, label: 'FILM'    },
-    noir:   { id: 5, label: 'NOIR'   },
-  };
-
-  PV.LIGHT.timeKey = 'noon';
-  PV.LIGHT.filterKey = 'cinema';
-  PV.LIGHT.filterId = 0;
-  // Build only the two endpoints of a transition. The sky, sound and rain
-  // all read the same interpolated values, independent of graphics quality.
-  function atmosphereFor(key) {
-    const p = PV.WEATHER_PRESETS[key];
-    const out = { storm: key === 'downpour' ? 1 : 0, clear: key === 'clear' ? 1 : 0 };
-    const t = PV.TIME_PRESETS[PV.LIGHT.timeKey] || PV.TIME_PRESETS.noon;
-    // If weather preset itself is a legacy combined mood (dusk/dawn/goldmist) and time is default noon, keep preset's authored palette;
-    // otherwise modulate cleanly by decoupled Time-of-Day tint & sun angle!
-    const useTimeMod = (PV.LIGHT.timeKey !== 'noon') || (key !== 'dusk' && key !== 'dawn' && key !== 'goldmist');
-    const dirSrc = useTimeMod ? t.dir : p.dir;
-    const l = Math.hypot(dirSrc[0], dirSrc[1], dirSrc[2]) || 1;
-    out.dir = [dirSrc[0]/l, dirSrc[1]/l, dirSrc[2]/l];
-    const mul3 = (a, b) => [a[0]*b[0], a[1]*b[1], a[2]*b[2]];
-    const lt = useTimeMod ? t.tint : [1,1,1];
-    const st = useTimeMod ? t.skyTint : [1,1,1];
-    out.color       = mul3(p.color, lt);
-    out.hemiSky     = mul3(p.hemiSky, st);
-    out.hemiGround  = mul3(p.hemiGround, lt);
-    out.fogColor    = mul3(p.fogColor, st);
-    out.skyZenith   = mul3(p.skyZenith, st);
-    out.skyMid      = mul3(p.skyMid || [0.34, 0.41, 0.48], st);
-    out.skyHorizon  = mul3(p.skyHorizon, st);
-    out.cloudBright = mul3(p.cloudBright, lt);
-    out.cloudDark   = mul3(p.cloudDark, st);
-    out.tyndallColor = mul3(p.tyndallColor, lt);
-    out.tyndallStrength = Math.min(1.35, (p.tyndallStrength ?? 0.5) * (useTimeMod ? t.tyndall : 1.0));
-    out.exposure    = (p.exposure || 0.90) * (useTimeMod ? (t.exp / 0.90) : 1.0);
-    out.rainDensity = p.rainDensity;
-    out.rainOpacity = p.rainOpacity;
-    return out;
-  }
-
+  // One day lasts twelve minutes of unpaused simulation. A new stage can
+  // roll different weather without rewinding the clock or changing its rate.
+  const DAY_SECONDS = 12 * 60;
+  let daySeconds = DAY_SECONDS * (16 / 24);
+  const daylight = [
+    // Linear-light multipliers for direct light and skylight, independent of rain.
+    { hour:  0, sun: [0.14, 0.21, 0.38], sky: [0.045, 0.088, 0.19], rays: 0.00, night: 1.00 },
+    { hour:  4, sun: [0.18, 0.26, 0.43], sky: [0.075, 0.120, 0.25], rays: 0.00, night: 1.00 },
+    { hour:  5.5, sun: [0.66, 0.47, 0.59], sky: [0.52, 0.36, 0.53], rays: 0.28, night: 0.55 },
+    { hour:  7, sun: [1.28, 0.98, 0.76], sky: [1.18, 0.96, 0.88], rays: 1.32, night: 0.00 },
+    { hour:  9, sun: [1.12, 1.04, 0.92], sky: [1.06, 1.04, 0.98], rays: 1.15, night: 0.00 },
+    { hour: 12, sun: [1.04, 1.04, 1.04], sky: [1.00, 1.04, 1.08], rays: 1.00, night: 0.00 },
+    { hour: 16, sun: [1.13, 1.04, 0.95], sky: [1.04, 1.01, 0.99], rays: 1.08, night: 0.00 },
+    { hour: 17.5, sun: [1.32, 0.96, 0.62], sky: [1.22, 0.92, 0.68], rays: 1.42, night: 0.00 },
+    { hour: 18.5, sun: [1.10, 0.60, 0.43], sky: [0.95, 0.51, 0.55], rays: 0.80, night: 0.28 },
+    { hour: 20, sun: [0.28, 0.34, 0.55], sky: [0.12, 0.20, 0.40], rays: 0.04, night: 0.88 },
+    { hour: 22, sun: [0.16, 0.24, 0.42], sky: [0.06, 0.10, 0.22], rays: 0.00, night: 1.00 },
+  ];
   const wetPresets = Object.keys(PV.WEATHER_PRESETS).filter(key => key !== 'clear');
-  const skyVectors = ['dir', 'color', 'hemiSky', 'hemiGround', 'fogColor', 'skyZenith',
-                      'skyMid', 'skyHorizon', 'cloudBright', 'cloudDark', 'tyndallColor'];
-  const skyScalars = ['rainDensity', 'rainOpacity', 'tyndallStrength', 'exposure', 'storm', 'clear'];
+  const skyVectors = ['hemiSky', 'fogColor', 'skyZenith', 'skyMid', 'skyHorizon', 'cloudDark'];
+  const sunVectors = ['color', 'hemiGround', 'cloudBright', 'tyndallColor'];
+  PV.LIGHT = { dir: [0, 0, 0] };
+  for (const key of [...skyVectors, ...sunVectors]) PV.LIGHT[key] = [0, 0, 0];
+
   const FADE_SECONDS = 8;
-  let fromKey, toKey, fromSky, toSky, fade, hold, wetPeriods;
+  let fromKey, toKey, fade, hold, wetPeriods;
+  const mix = (a, b, t) => a + (b - a) * t;
+  const smooth = t => t * t * (3 - 2 * t);
 
   function blendAtmosphere() {
     const L = PV.LIGHT;
-    const t = fade * fade * (3 - 2 * fade);
-    L.weatherKey = t < 0.5 ? fromKey : toKey;
-    for (const k of skyVectors) {
-      const a = fromSky[k], b = toSky[k], v = L[k] || (L[k] = [0, 0, 0]);
-      for (let i = 0; i < 3; i++) v[i] = a[i] * (1 - t) + b[i] * t;
+    const hour = 24 * daySeconds / DAY_SECONDS;
+    L.clockMinutes = Math.floor(hour * 60 + 1e-8) % 1440;
+    const displayedHour = L.clockMinutes / 60;
+    L.timeKey = displayedHour < 5 || displayedHour >= 20 ? 'bluehour' : displayedHour < 7 ? 'dawn' :
+      displayedHour < 11 ? 'morning' : displayedHour < 16.5 ? 'noon' : displayedHour < 18 ? 'golden' : 'dusk';
+
+    // Wrap the last interval onto the same midnight sample as the first.
+    let i = 0;
+    while (i + 1 < daylight.length && daylight[i + 1].hour <= hour) i++;
+    const a = daylight[i], b = daylight[(i + 1) % daylight.length];
+    const t = smooth((hour - a.hour) / ((b.hour || 24) - a.hour));
+    L.night = mix(a.night, b.night, t);
+
+    // Match the sky, main light and shadow camera. Keep a low grazing light
+    // at twilight and raise the cool fill again as the night progresses.
+    const phase = (hour - 12) * Math.PI / 12;
+    const altitude = Math.cos(phase);
+    const d = L.dir;
+    d[0] = -0.94 * Math.sin(phase);
+    d[1] = 0.12 + Math.max(0.75 * altitude, -0.34 * altitude);
+    d[2] = 0.69;
+    const len = Math.hypot(d[0], d[1], d[2]);
+    for (let c = 0; c < 3; c++) d[c] /= len;
+
+    // Always start from unmodified weather data. Never multiply a tint into
+    // the previous frame, or restart a weather transition at a clock boundary.
+    const w = smooth(fade);
+    const p = PV.WEATHER_PRESETS[fromKey], q = PV.WEATHER_PRESETS[toKey];
+    for (let c = 0; c < 3; c++) {
+      const sky = mix(a.sky[c], b.sky[c], t);
+      const sun = mix(a.sun[c], b.sun[c], t);
+      for (const k of skyVectors) L[k][c] = mix(p[k][c], q[k][c], w) * sky;
+      for (const k of sunVectors) L[k][c] = mix(p[k][c], q[k][c], w) * sun;
     }
-    const d = L.dir, len = Math.hypot(d[0], d[1], d[2]);
-    for (let i = 0; i < 3; i++) d[i] /= len;
-    for (const k of skyScalars) L[k] = fromSky[k] * (1 - t) + toSky[k] * t;
-    // Show the intervening shower while droplets are still visible.
+    L.tyndallStrength = Math.min(1.35, mix(p.tyndallStrength, q.tyndallStrength, w) * mix(a.rays, b.rays, t));
+    L.exposure = mix(p.exposure, q.exposure, w) * (1 + L.night * 0.12);
+    L.rainDensity = mix(p.rainDensity, q.rainDensity, w);
+    L.rainOpacity = mix(p.rainOpacity, q.rainOpacity, w);
+    L.storm = mix(+(fromKey === 'downpour'), +(toKey === 'downpour'), w);
+    L.clear = mix(+(fromKey === 'clear'), +(toKey === 'clear'), w);
+    L.weatherKey = w < 0.5 ? fromKey : toKey;
     if (L.weatherKey === 'clear' && L.rainDensity > 0.06) L.weatherKey = 'drizzle';
   }
-
-  PV.composeAtmosphere = function () {
-    fromSky = atmosphereFor(fromKey);
-    toSky = fromKey === toKey ? fromSky : atmosphereFor(toKey);
-    blendAtmosphere();
-  };
 
   function pickWeather() {
     // Guarantee a drying interval after at most two wet spells.
@@ -288,7 +251,7 @@
     wetPeriods = key === 'clear' ? 0 : (immediate ? 1 : wetPeriods + 1);
     hold = (key === 'clear' ? 38 : 25) + Math.random() * 18;
     fade = immediate ? 1 : 0;
-    PV.composeAtmosphere();
+    if (immediate) blendAtmosphere();
   }
 
   PV.rainFraction = () => Math.min(1, PV.LIGHT.rainDensity / PV.WEATHER_PRESETS.downpour.rainDensity);
@@ -301,14 +264,13 @@
   };
 
   PV.updateWeather = function (dt) {
+    daySeconds = (daySeconds + dt) % DAY_SECONDS;
     if (fade === 1) {
       hold -= dt;
       if (hold <= 0) scheduleWeather(pickWeather(), false);
     }
-    if (fade < 1) {
-      fade = Math.min(1, fade + dt / FADE_SECONDS);
-      blendAtmosphere();
-    }
+    if (fade < 1) fade = Math.min(1, fade + dt / FADE_SECONDS);
+    blendAtmosphere();
     // A thin film forms quickly. Stored surface water drains over up to
     // 32 seconds and survives time-of-day changes and pauses.
     const L = PV.LIGHT, target = Math.sqrt(PV.rainFraction());
@@ -321,52 +283,65 @@
     scheduleWeather(PV.WEATHER_PRESETS[key] ? key : 'overcast', true);
     return toKey;
   };
-  PV.applyTime = function (key) {
-    PV.LIGHT.timeKey = PV.TIME_PRESETS[key] ? key : 'noon';
-    PV.composeAtmosphere();
-    return PV.LIGHT.timeKey;
-  };
-  PV.applyFilter = function (key) {
-    const f = PV.FILTER_PRESETS[key] || PV.FILTER_PRESETS.cinema;
-    PV.LIGHT.filterKey = PV.FILTER_PRESETS[key] ? key : 'cinema';
-    PV.LIGHT.filterId = f.id;
-    return PV.LIGHT.filterKey;
-  };
+  // The offline WebDriver scene captures require fixed lighting. Never
+  // expose a time selector on the hosted game, even with the debug HUD.
+  if (global.navigator?.webdriver && global.location?.protocol === 'file:') {
+    PV.setCaptureTime = function (key) {
+      const hours = { dawn: 6, morning: 9, noon: 12, golden: 17.5, dusk: 18.5, bluehour: 21 };
+      daySeconds = DAY_SECONDS * ((hours[key] ?? 12) / 24);
+      blendAtmosphere();
+      return PV.LIGHT.timeKey;
+    };
+  }
   PV.startWeather();
-  PV.applyFilter('cinema');
 
-  // High-Fidelity Quality Presets (4096 soft shadows, high DPR, dense multi-species foliage, long vista)
+  // High-Fidelity Quality Presets (4096 soft shadows, dense multi-species foliage, long vista)
   PV.QUALITY_PRESETS = {
-    low:     { label: 'LOW',      dpr: 1.00, shadowSize: 1024, msaa: 0, bloom: true,  kuwahara: false, ssr: false, lensQuality: 1, grassDensity: 0.55, rainScale: 0.55, fogNear: 42, fogFar: 580 },
-    med:     { label: 'MED',      dpr: 1.15, shadowSize: 1536, msaa: 2, bloom: true,  kuwahara: false, ssr: false, lensQuality: 1, grassDensity: 0.80, rainScale: 0.85, fogNear: 42, fogFar: 680 },
-    high:    { label: 'ULTRA',    dpr: 1.50, shadowSize: 2048, msaa: 4, bloom: true,  kuwahara: false, ssr: true, lensQuality: 2, grassDensity: 1.00, rainScale: 1.15, fogNear: 46, fogFar: 920 },
-    xultra: { label: 'XULTRA',   dpr: 1.75, shadowSize: 4096, msaa: 4, bloom: true,  kuwahara: false, ssr: true, lensQuality: 3, grassDensity: 1.00, rainScale: 1.25, fogNear: 48, fogFar: 980 },
+    low:     { label: 'LOW',      dpr: 0.75, shadowSize: 1024, msaa: 0, bloom: true,  kuwahara: false, ssr: false, lensQuality: 1, grassDensity: 0.55, rainScale: 0.55, fogNear: 42, fogFar: 580 },
+    med:     { label: 'MED',      dpr: 1.00, shadowSize: 1536, msaa: 2, bloom: true,  kuwahara: false, ssr: false, lensQuality: 1, grassDensity: 0.80, rainScale: 0.85, fogNear: 42, fogFar: 680 },
+    high:    { label: 'ULTRA',    dpr: 1.00, shadowSize: 2048, msaa: 4, bloom: true,  kuwahara: false, ssr: true, lensQuality: 2, grassDensity: 1.00, rainScale: 1.15, fogNear: 46, fogFar: 920 },
+    xultra: { label: 'XULTRA',   dpr: 1.00, shadowSize: 4096, msaa: 4, bloom: true,  kuwahara: false, ssr: true, lensQuality: 3, grassDensity: 1.00, rainScale: 1.25, fogNear: 48, fogFar: 980 },
   };
 
   // Unified 6-Speed Sequential Rally Gearbox Telemetry (keeps Cockpit LCD, Wheel OLED, HUD & Spatial Audio 100% phase-locked!)
+  // Relative wheel torque and road speed per engine revolution, stock/short/long.
+  PV.BOOST_MIN = 10;
   const GEAR_TOPS = [0, 38, 68, 98, 128, 158, 215];
+  const gearbox = (drive, speed) => ({
+    drive, speed, baseLimit: 43 * speed, boostLimit: 55.5 * speed, redlineLimit: GEAR_TOPS[6] / 3.6 * speed,
+  });
+  PV.GEARBOXES = [gearbox(1, 1), gearbox(1.12, 0.90), gearbox(0.90, 1.10)];
+  PV.getGearbox = car => PV.GEARBOXES[car?.setup?.gearbox] || PV.GEARBOXES[0];
+  PV.gearLimit = (car, gear) => GEAR_TOPS[gear] * PV.getGearbox(car).speed / 3.6;
+  PV.autoGear = car => {
+    const speed = Math.max(0, car?.speed || 0) * 3.6 / PV.getGearbox(car).speed;
+    let gear = 1;
+    while (gear < 6 && speed > GEAR_TOPS[gear]) gear++;
+    return gear;
+  };
   PV.getDrivetrainTelemetry = function (car, out) {
     const t = out || {};
     const kmh = Math.max(0, (car && car.speed ? car.speed : 0) * 3.6);
-    let gear = 1;
-    if (car && car.reversing) gear = -1;
-    else if (kmh < 4) gear = 0;
-    else {
-      for (let g = 1; g <= 6; g++) {
-        if (kmh <= GEAR_TOPS[g] || g === 6) { gear = g; break; }
-      }
-    }
+    // Map forward speed to the stock shift table. Reverse has its own fixed gear.
+    const shiftKmh = car?.reversing ? kmh : kmh / PV.getGearbox(car).speed;
+    const manual = car?.manual && !car.autoDemo && !car.showroom;
+    const gear = car?.reversing ? -1 : manual ? car.manualGear : kmh < 4 ? 0 : PV.autoGear(car);
     const lowK = gear > 0 ? GEAR_TOPS[gear - 1] * 0.72 : 0;
     const hiK = gear > 0 ? GEAR_TOPS[gear] : (gear < 0 ? 31 : 38);
-    const baseNorm = gear === 0 ? 0.14 : Math.max(0.24, Math.min(0.96, (kmh - lowK) / Math.max(12, hiK - lowK)));
+    const baseNorm = manual && gear > 0
+      ? Math.max(0, Math.min(1, shiftKmh / hiK))
+      : gear === 0 ? 0.14 : Math.max(0.24, Math.min(0.96, (shiftKmh - lowK) / Math.max(12, hiK - lowK)));
     const boostAdd = (car && car.boosting) ? 0.08 : 0.0;
     const driftSlip = Math.min(0.10, Math.abs(car && car.driftAngle ? car.driftAngle : 0) * 0.18);
     const rpmNorm = Math.max(0.14, Math.min(0.99, baseNorm + boostAdd + driftSlip));
     t.kmh = kmh;
     t.gear = gear;
+    t.manual = !!manual;
     t.gearLabel = gear < 0 ? 'R' : (gear === 0 ? 'N' : String(gear));
     t.rpmNorm = rpmNorm;
     t.rpm = Math.round(1350 + rpmNorm * 6150);
+    t.unlimited = car?.gameMode === 'cruise';
+    t.boostPct = t.unlimited ? 100 : Math.max(0, Math.min(100, Math.floor(car?.boost || 0)));
     return t;
   };
 
@@ -446,6 +421,7 @@ const float PI = 3.14159265359;
 uniform vec3 uCamPos;
 uniform vec3 uLightDir;
 uniform vec3 uLightColor;
+uniform float uNight;
 uniform vec3 uHemiSky;
 uniform vec3 uHemiGround;
 uniform vec3 uFogColor;
@@ -458,9 +434,13 @@ uniform vec2 uShadowTexel;
 uniform vec3 uCarPos;
 uniform vec3 uCarFwd;
 uniform vec3 uCarRight;
+uniform vec4 uCarAxles; // front half-track, front Z, rear half-track, rear Z
+uniform float uCarAirHeight;
 uniform float uWetness;
 uniform float uRainLevel;
 
+// GLSL pow is undefined for negative bases, even for integer exponents.
+float pvSquare(float x) { return x * x; }
 float pvHash21(vec2 p) {
   p = fract(p * vec2(127.1, 311.7));
   p += dot(p, p + 34.5);
@@ -601,12 +581,14 @@ vec3 evalPBR(
 vec3 evalCarHeadlights(vec3 worldPos, vec3 N, vec3 V, vec3 albedo, float roughness) {
   vec3 col = vec3(0.0);
   vec3 fwd = normalize(vec3(uCarFwd.x, uCarFwd.y - 0.08, uCarFwd.z));
+  float reach = 36.0 + 14.0 * uNight;
+  float roadFill = uNight * max(N.y, 0.0) * 0.18;
   for (int i = 0; i < 2; i++) {
     float side = (i == 0) ? -0.66 : 0.66;
     vec3 lPos = uCarPos + uCarFwd * 2.0 + uCarRight * side + vec3(0.0, 0.64, 0.0);
     vec3 toP = worldPos - lPos;
     float dist = length(toP);
-    if (dist > 36.0) continue;
+    if (dist > reach) continue;
     vec3 Ldir = toP / (dist + 1e-4);
     float cone = smoothstep(0.78, 0.96, dot(Ldir, fwd));
     float atten = 1.0 / (1.0 + 0.055 * dist + 0.008 * dist * dist);
@@ -614,18 +596,39 @@ vec3 evalCarHeadlights(vec3 worldPos, vec3 N, vec3 V, vec3 albedo, float roughne
     vec3 H = normalize(-Ldir + V);
     float specPow = mix(105.0, 12.0, clamp(roughness, 0.04, 0.95));
     float spec = pow(max(dot(N, H), 0.0), specPow) * mix(2.4, 0.10, roughness);
-    col += vec3(1.75, 1.56, 1.22) * cone * atten * (albedo * ndl * 1.10 + vec3(spec));
+    float beam = cone * atten * (1.0 - smoothstep(reach - 8.0, reach, dist));
+    col += vec3(1.75, 1.56, 1.22) * beam * (albedo * (ndl * 1.10 + roadFill) + vec3(spec));
   }
   return col;
 }
 
-// Grounded Wet Puddle Car Silhouette Reflection + Short Restrained Tail-Light Glint (NO orange fire-road!)
-vec3 evalWetCarReflection(vec3 worldPos, vec3 ripN, float puddleMask, float dampRing, float rough) {
+// Evaluate ambient occlusion on the receiving surface. Unlike a decal this
+// follows ruts and banking, and cannot add light or tint to a dark road.
+float carContactVisibility(vec3 worldPos) {
   vec3 d = worldPos - uCarPos;
-  float backDist = -dot(d, uCarFwd);
-  if (backDist < 0.75 || backDist > 3.8) return vec3(0.0);
-  float lat = dot(d, uCarRight);
-  if (abs(lat) > 1.75) return vec3(0.0);
+  if (dot(d, d) > 16.0 || uCarAirHeight >= 1.6) return 1.0;
+  vec2 p = vec2(abs(dot(d.xz, uCarRight.xz)), dot(d.xz, uCarFwd.xz));
+  vec2 front = uCarAxles.xy, rear = uCarAxles.zw;
+  float lift = uCarAirHeight;
+  float halfLength = (front.y - rear.y) * 0.5 + 0.36;
+  float halfWidth = (front.x + rear.x) * 0.46;
+  vec2 q = vec2(p.x, abs(p.y - (front.y + rear.y) * 0.5)) - vec2(halfWidth, halfLength) + 0.32;
+  float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.32;
+  float body = (1.0 - smoothstep(-0.28, 0.64 + lift * 0.55, dist))
+             * (1.0 - smoothstep(0.0, 1.6, lift));
+  vec2 f = (p - front) / vec2(0.32, 0.48);
+  vec2 r = (p - rear) / vec2(0.32, 0.48);
+  float tires = (1.0 - smoothstep(0.02, 1.0, min(dot(f,f), dot(r,r))))
+              * (1.0 - smoothstep(0.0, 0.25, lift));
+  return (1.0 - 0.66 * body) * (1.0 - 0.78 * tires);
+}
+
+vec3 evalWetCarReflection(vec3 color, vec3 worldPos, vec3 ripN, float puddleMask, float dampRing, float rough) {
+  vec3 d = worldPos - uCarPos;
+  float backDist = -dot(d.xz, uCarFwd.xz);
+  float lat = dot(d.xz, uCarRight.xz);
+  if (backDist < 0.75 || backDist > 4.0 || abs(lat) > 1.75 || uCarAirHeight >= 1.6) return color;
+  float grounded = 1.0 - smoothstep(0.0, 1.6, uCarAirHeight);
 
   float microBreak = pvNoise2(worldPos.xz * 7.5 + vec2(0.0, uTime * 0.35));
   float microBreak2 = pvNoise2(worldPos.xz * 16.0 - vec2(uTime * 0.22, 0.0));
@@ -634,20 +637,21 @@ vec3 evalWetCarReflection(vec3 worldPos, vec3 ripN, float puddleMask, float damp
   float rLat = lat + ripN.x * 0.36 + (microBreak - 0.5) * 0.14;
   float rBack = backDist + ripN.z * 0.24;
 
-  // Deep grounded car silhouette & tire reflection in puddles immediately behind rear bumper (1:1 ref_01!)
-  float bodyMask = smoothstep(1.22, 0.72, abs(rLat)) * smoothstep(0.68, 1.32, rBack) * smoothstep(3.8, 1.65, rBack);
-  float sil = bodyMask * 0.88 * clamp(puddleMask * 0.98 + dampRing * 0.48, 0.0, 1.0);
+  // Attenuate the existing wet surface instead of subtracting a fixed RGB value.
+  float bodyMask = (1.0 - smoothstep(0.72, 1.22, abs(rLat))) * smoothstep(0.85, 1.32, rBack)
+                 * (1.0 - smoothstep(1.65, 3.8, rBack));
+  float sil = bodyMask * grounded * clamp(puddleMask * 0.98 + dampRing * 0.48, 0.0, 1.0);
 
-  // Crisp localized crimson LED taillight ripple reflection directly behind lamps (fades cleanly by 3.0m!)
+  // Keep the reflected lights behind the bumper, clear of the contact patch.
   float spread = mix(0.12, 0.22, clamp((rBack - 0.95) / 2.2, 0.0, 1.0)) + rough * 0.07;
-  float tailL = exp(-pow((rLat + 0.64) / spread, 2.0));
-  float tailR = exp(-pow((rLat - 0.64) / spread, 2.0));
-  float distFade = smoothstep(0.85, 1.35, rBack) * exp(-(rBack - 0.95) * 1.32);
+  float tailL = exp(-pvSquare((rLat + 0.64) / spread));
+  float tailR = exp(-pvSquare((rLat - 0.64) / spread));
+  float distFade = smoothstep(1.95, 2.30, rBack) * (1.0 - smoothstep(2.30, 3.55, rBack));
   float wetBoost = clamp(puddleMask * 1.0 + dampRing * 0.22, 0.0, 1.0);
 
   vec3 softTail = mix(vec3(0.88, 0.12, 0.04), vec3(1.25, 0.24, 0.08), smoothstep(0.42, 0.90, shimmer));
   vec3 redGlow = softTail * (tailL + tailR) * distFade * wetBoost * (0.50 + 0.50 * shimmer);
-  return redGlow - vec3(0.30, 0.32, 0.34) * sil;
+  return color * (1.0 - 0.28 * sil) + redGlow * (0.085 * grounded);
 }
 
 // Distance-Stratified Atmospheric Scattering & Drifting Valley Mist (Rayleigh/Mie refraction + soft transition)

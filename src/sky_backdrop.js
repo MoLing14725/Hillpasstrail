@@ -280,6 +280,7 @@
         uniform float uTime;
         uniform float uStorm;
         uniform float uClear;
+        uniform float uNight;
         out vec4 fragColor;
 
         float hash21(vec2 p) {
@@ -319,6 +320,28 @@
           // Physical Rayleigh + Mie forward atmospheric refraction halo through rain cloud veil
           vec3 mieTint = mix(uCloudBright, uSkyHorizon * 1.15, 0.35);
           col += mieTint * (0.18 * pow(sunDot, 2.6) + 0.26 * pow(sunDot, 12.0));
+
+          // The sun and moon share the shadow direction. Fade the disc out
+          // during twilight, then let the cloud layers obscure it naturally.
+          float discDist = length(d - uLightDir);
+          float edge = max(fwidth(discDist), 0.0005);
+          float disc = 1.0 - smoothstep(0.019 - edge, 0.019 + edge, discDist);
+          float daylight = 1.0 - smoothstep(0.08, 0.40, uNight);
+          float moonlight = smoothstep(0.60, 0.95, uNight);
+          vec3 discColor = vec3(3.8, 2.9, 1.8) * daylight + vec3(0.83, 1.05, 1.40) * moonlight;
+          col += discColor * (disc + 0.16 * exp(-discDist * 17.0)) * (0.12 + 0.88 * uClear);
+
+          // World-space stars with a pixel footprint to prevent subpixel sparkle.
+          if (uNight > 0.5 && uClear > 0.0) {
+            vec2 grid = d.xz * (92.0 / (1.0 + y));
+            vec2 cell = floor(grid);
+            vec2 offset = vec2(hash21(cell + 8.3), hash21(cell + 31.6)) * 0.6 + 0.2;
+            vec2 delta = fract(grid) - offset;
+            float width = max(0.055, length(fwidth(grid)) * 0.52);
+            float star = exp(-dot(delta, delta) / (width * width)) * min(1.0, 0.006 / (width * width));
+            float visible = smoothstep(0.93, 1.0, hash21(cell)) * smoothstep(0.05, 0.30, y);
+            col += vec3(0.72, 0.85, 1.0) * star * visible * uClear * moonlight;
+          }
 
           // Dense Layered Overcast Rain Clouds with Dramatic Silver-Lined Cloud-Breaks
           vec2 uv = d.xz / (y + 0.18) * 1.18 + vec2(uTime * 0.005, -uTime * 0.003);
@@ -363,7 +386,7 @@
           float rayElevMask = smoothstep(0.01, 0.09, y) * smoothstep(0.42, 0.14, y);
           float raySunMask = 0.35 + 0.65 * pow(max(dot(normalize(vec3(d.x, 0.0, d.z)), normalize(vec3(uLightDir.x, 0.0, uLightDir.z))), 0.0), 2.0);
           float godRays = rayBands * rayElevMask * raySunMask * (1.0 - totalCloud * 0.52);
-          col += uCloudBright * godRays * 0.28;
+          col += uCloudBright * godRays * 0.28 * daylight;
 
           col = mix(col, uSkyHorizon * 0.85, smoothstep(0.04, -0.02, d.y) * 0.55);
 
@@ -392,6 +415,7 @@
         uniform vec3 uThemeTint;
         uniform vec3 uThemeHaze;
         uniform float uThemeSnow;
+        uniform float uNight;
         out vec4 fragColor;
         void main() {
           vec4 litS = texture(uTexLit, vUv);
@@ -404,6 +428,7 @@
           float dynSnow = smoothstep(0.32 - uThemeSnow * 0.22, 0.62 - uThemeSnow * 0.22, vUv.y) * uThemeSnow;
           litBiome = mix(litBiome, vec3(0.84, 0.90, 0.96), dynSnow * 0.72);
           shdBiome = mix(shdBiome, vec3(0.42, 0.50, 0.62), dynSnow * 0.55);
+          shdBiome *= mix(vec3(1.0), vec3(0.12, 0.19, 0.32), uNight);
           vec3 relit = mix(shdBiome * vec3(0.72, 0.80, 0.88), litBiome * uLightColor * 0.82, litS.a);
           float mistRibbon = smoothstep(0.42, 0.04, vUv.y) * 0.44;
           vec3 nearRidgeMist = uFogColor * uThemeHaze * vec3(1.04, 1.06, 1.09);
@@ -503,6 +528,7 @@
       if (this.skyProg.u.uCloudDark) gl.uniform3fv(this.skyProg.u.uCloudDark, PV.LIGHT.cloudDark);
       if (this.skyProg.u.uStorm) gl.uniform1f(this.skyProg.u.uStorm, PV.LIGHT.storm);
       if (this.skyProg.u.uClear) gl.uniform1f(this.skyProg.u.uClear, PV.LIGHT.clear);
+      gl.uniform1f(this.skyProg.u.uNight, PV.LIGHT.night);
       gl.uniform1f(this.skyProg.u.uTime, time);
       gl.bindVertexArray(this.skyMesh.vao);
       gl.drawElements(gl.TRIANGLES, this.skyMesh.count, this.skyMesh.indexType, 0);
@@ -515,6 +541,7 @@
       gl.uniform3fv(this.ringProg.u.uAnchor, anchor);
       gl.uniform3fv(this.ringProg.u.uLightColor, PV.LIGHT.color);
       gl.uniform3fv(this.ringProg.u.uFogColor, PV.LIGHT.fogColor);
+      gl.uniform1f(this.ringProg.u.uNight, PV.LIGHT.night);
       if (this.ringProg.u.uThemeTint) gl.uniform3fv(this.ringProg.u.uThemeTint, this._themeTint);
       if (this.ringProg.u.uThemeHaze) gl.uniform3fv(this.ringProg.u.uThemeHaze, this._themeHaze);
       if (this.ringProg.u.uThemeSnow) gl.uniform1f(this.ringProg.u.uThemeSnow, this._themeSnow);

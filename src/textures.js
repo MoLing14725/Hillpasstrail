@@ -479,6 +479,81 @@
   }
 
   // Item 5: #22 Rally Coupe Livery — Crisp panel seams, mud concentrated behind wheels & lower rockers
+  // Transparent decals leave the base paint configurable. The four new cars
+  // share two small atlases and the original roughness map at every quality.
+  function createRaceDecals(gl) {
+    const sheet = document.createElement('canvas'), numbers = document.createElement('canvas');
+    const teams = PV.CAR_SPECS.slice(3);
+    sheet.width = 1024; sheet.height = 256 * teams.length;
+    numbers.width = 256; numbers.height = 192 * teams.length;
+    const c = sheet.getContext('2d'), n = numbers.getContext('2d');
+    const white = '#fafaf3', red = '#e2142b', ink = '#141927', gold = '#ffce18';
+    const polygon = (color, ...coords) => {
+      c.fillStyle = color;
+      c.beginPath();
+      for (let k = 0; k < coords.length; k += 2) c.lineTo(coords[k], coords[k + 1]);
+      c.closePath(); c.fill();
+    };
+    teams.forEach((spec, row) => {
+      c.save();
+      c.translate(0, row * 256);
+      c.beginPath(); c.rect(0, 0, 1024, 256); c.clip();
+      // Front at the left. Shapes continue across the flares and rocker panels.
+      if (row === 0) {
+        polygon(ink, 0,214, 450,198, 787,56, 1024,48, 1024,256, 0,256);
+        polygon(red, 245,211, 573,160, 849,58, 939,59, 588,188);
+        polygon(gold, 455,207, 670,172, 962,61, 992,62, 673,178);
+        polygon(ink, 0,97, 208,107, 375,154, 0,117);
+        polygon(red, 0,109, 215,121, 375,160, 0,127);
+        for (let i = 0; i < 3; i++) polygon(white, 570+i*30,203, 584+i*30,202, 600+i*30,192, 586+i*30,193);
+      } else if (row === 1) {
+        polygon(white, 0,60, 722,60, 541,198, 0,219);
+        polygon(white, 567,197, 749,61, 794,61, 627,191);
+        polygon(white, 760,133, 950,72, 1024,72, 1024,111, 709,168);
+        polygon(red, 0,92, 399,108, 359,128, 0,119);
+        polygon(ink, 0,231, 840,197, 1024,173, 1024,256, 0,256);
+        polygon(white, 0,224, 807,194, 544,211, 0,233);
+        for (let i = 0; i < 4; i++) polygon(white, 568+i*21,222, 578+i*21,222, 594+i*21,211, 584+i*21,211);
+      } else if (row === 2) {
+        // A sweeping comet tail, with staggered stars on the rear quarter.
+        polygon(gold, 64,211, 571,190, 675,178, 582,199);
+        polygon(gold, 217,223, 601,200, 714,179, 634,208);
+        polygon(gold, 507,228, 672,211, 746,178, 679,220);
+        for (const [x, y, r] of [[656,144,44],[754,115,20],[825,135,16],[751,161,13],[869,108,11]]) {
+          const points = [];
+          for (let k = 0; k < 8; k++) {
+            const a = k * Math.PI / 4, s = k % 2 ? 0.3 : 1;
+            points.push(x + r*s*Math.cos(a), y + 0.63*r*s*Math.sin(a));
+          }
+          polygon(gold, ...points);
+        }
+        polygon(gold, 0,120, 304,130, 195,136, 0,131);
+      } else {
+        polygon(ink, 0,199, 290,106, 449,224, 0,256);
+        polygon(red, 0,156, 316,94, 407,205, 298,125, 0,192);
+        polygon(ink, 417,256, 821,44, 1024,60, 1024,256);
+        polygon(red, 490,256, 775,117, 966,65, 840,125, 643,256);
+        polygon(white, 651,256, 849,126, 1024,96, 1024,126, 878,144);
+        polygon(red, 79,238, 456,218, 606,232, 0,256);
+      }
+      c.fillStyle = '#111827';
+      c.fillRect(0, 238, 1024, 18);
+      c.restore();
+
+      n.save(); n.translate(0, row * 192);
+      n.fillStyle = '#11151b'; n.fillRect(0, 0, 256, 192);
+      n.fillStyle = white; n.fillRect(6, 6, 244, 180);
+      n.fillStyle = [ink,red,'#0c399c',ink][row]; n.fillRect(6, 6, 244, 39);
+      n.fillStyle = row === 2 ? gold : white;
+      n.font = 'italic 900 22px Arial, sans-serif'; n.textAlign = 'center';
+      n.fillText('HILL PASS', 128, 34);
+      n.fillStyle = '#11151b'; n.font = 'italic 900 150px Arial, sans-serif';
+      n.fillText(String(spec.no), 124, 168, 222);
+      n.restore();
+    });
+    return { sides: uploadTex(gl, sheet, true, true), plates: uploadTex(gl, numbers, true, true) };
+  }
+
   function createCarLiveryPBR(gl) {
     const W = 1024, H = 512, rng = mulberry32(2299);
     const albC = document.createElement('canvas'); albC.width = W; albC.height = H;
@@ -560,6 +635,7 @@
       albedo: uploadTex(gl, albC, true, true),
       rma: uploadTex(gl, rghC, false, true),
       rearPlate: uploadTex(gl, trkC, true, true),
+      race: createRaceDecals(gl),
     };
   }
 
