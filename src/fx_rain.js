@@ -23,7 +23,7 @@
     [new Float32Array([0.98, 0.72, 0.82]), new Float32Array([0.94, 0.56, 0.70])],
   ];
   const SPLASH_WHEELS = [0, 3, 2, 3, 1, 2, 3, 2];
-  const FALLBACK_FWD = new Float32Array([0, 0, 1]);
+
 
   PV.RainFX = class RainFX {
     constructor(gl, textures) {
@@ -58,8 +58,8 @@
       this.rippleMesh = PV.createInstancedMesh(gl, groundQuad, MAX_RIPPLE);
       this.mudMesh    = PV.createInstancedMesh(gl, quad, MAX_MUD);
 
-      this.nearRainVao = this._buildRainLayer(MAX_RAIN_NEAR, 10.0, 9.0);
-      this.midRainVao  = this._buildRainLayer(MAX_RAIN_MID,  30.0, 14.0);
+      this.nearRainVao = this._buildRainLayer(MAX_RAIN_NEAR, 14.0, 11.5);
+      this.midRainVao  = this._buildRainLayer(MAX_RAIN_MID,  34.0, 17.0);
       this.farRainVao  = this._buildRainLayer(MAX_RAIN_FAR,  62.0, 24.0);
       this.leafVao     = this._buildRainLayer(180, 34.0, 13.0);
       this._initShaders();
@@ -224,7 +224,7 @@
         uniform mat4 uViewProj;
         uniform vec3 uCamPos;
         uniform vec3 uCamRight;
-        uniform vec3 uCarFwd;
+        uniform vec2 uRainOrigin;
         uniform float uSpeedNorm;
         uniform float uTime;
         uniform float uBoxW;
@@ -238,16 +238,18 @@
           vec3 p = aSeed;
           float hw = uBoxW * 0.5;
           float spd = clamp(uSpeedNorm, 0.0, 1.5);
-          // Cyberpunk high-speed back-swept advection: rain whips backward along -uCarFwd as car accelerates!
-          vec3 advect = vec3(-2.6, -uSpeed, 0.0) - uCarFwd * (4.5 + spd * 32.0);
-          p.x = mod(p.x + advect.x * uTime + hw, uBoxW) - hw;
-          p.y = mod(p.y + advect.y * uTime, uBoxH) - 1.5;
-          p.z = mod(p.z + advect.z * uTime + hw, uBoxW) - hw;
+          // Wrap a fixed world lattice around the eye. A turn or camera
+          // orbit changes projection only. Translation supplies relative flow.
+          vec3 velocity = vec3(-3.7, -uSpeed, 1.6);
+          vec3 eye = uCamPos + vec3(uRainOrigin.x, 0.0, uRainOrigin.y);
+          p += velocity * uTime - eye;
+          p.xz = mod(p.xz + hw, uBoxW) - hw;
+          p.y = mod(p.y + 2.2, uBoxH) - 2.2;
           float camDist = length(p);
-          vNearFade = smoothstep(1.35, 3.8, camDist);
-          // Dynamic velocity-aligned streak vector (steep vertical at rest -> dramatic cyber back-swept perspective ribbons at speed!)
-          vec3 velDir = normalize(vec3(-0.14, -1.0, 0.02) - uCarFwd * (0.45 + spd * 2.15));
-          float dynLen = uStreakLen * (1.0 + spd * 1.45);
+          float edge = max(abs(p.x),abs(p.z)) / hw;
+          vNearFade = smoothstep(1.35, 3.8, camDist) * (1.0 - smoothstep(0.82,1.0,edge));
+          vec3 velDir = normalize(velocity);
+          float dynLen = uStreakLen * (1.0 + spd * 0.22);
           vec3 viewDir = normalize(p + vec3(1e-4));
           vec3 sideAxis = cross(velDir, viewDir);
           float sLen = length(sideAxis);
@@ -412,7 +414,7 @@
       p.life = 0.42 + Math.random() * 0.16;
       p.size = 0.32 + Math.random() * 0.18;
       p.rot = 0;
-      p.x = wp[0]; p.y = car.altitude + 0.03 + car.fordDepth * .14; p.z = wp[2];
+      p.x = wp[0]; p.y = car.fordLevel == null ? car.altitude + .03 : car.fordLevel + .012; p.z = wp[2];
       p.vx = 0; p.vy = 0; p.vz = 0;
     }
 
@@ -510,7 +512,7 @@
       stepPool(this.mudParts,    this.mudMesh,    15.5, 0.90, 1.12, maxSprayY + 0.18);
     }
 
-    draw(renderer, time, inTunnel, speedNorm, themeId) {
+    draw(renderer, time, inTunnel, speedNorm, themeId, origin) {
       const gl = this.gl;
       const v = renderer.viewMat;
       if (!this._camRight) { this._camRight = new Float32Array(3); this._camUp = new Float32Array(3); }
@@ -570,11 +572,12 @@
           gl.uniformMatrix4fv(rp.u.uViewProj, false, renderer.vpMat);
           gl.uniform3fv(rp.u.uCamPos, renderer.camPos);
           gl.uniform3fv(rp.u.uCamRight, camRight);
-          if (rp.u.uCarFwd) gl.uniform3fv(rp.u.uCarFwd, renderer.carFwd || FALLBACK_FWD);
+          // 7378 m is a multiple of all three layer widths.
+          gl.uniform2f(rp.u.uRainOrigin, origin[0] % 7378, origin[2] % 7378);
           if (rp.u.uSpeedNorm) gl.uniform1f(rp.u.uSpeedNorm, spdN);
           gl.uniform1f(rp.u.uTime, time);
 
-          // Tier 1: Fine silky near-lens cyber back-swept rain streaks
+          // Tier 1: Short wind-driven streaks near the lens
           gl.uniform1f(rp.u.uBoxW, 14.0);
           gl.uniform1f(rp.u.uBoxH, 11.5);
           gl.uniform1f(rp.u.uSpeed, 30.0);

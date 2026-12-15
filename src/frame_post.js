@@ -31,6 +31,8 @@
       this.viewMat = M4.create(); this.projMat = M4.create(); this.vpMat = M4.create();
       this.lightView = M4.create(); this.lightProj = M4.create(); this.lightVP = M4.create();
       this.camPos = [0, 3, -8]; this.carPos = [0, 0, 0]; this.carFwd = [0, 0, 1]; this.carRight = [-1, 0, 0];
+      this.vehicleLamps = new Float32Array(PV.MAX_VEHICLE_LAMPS * 6);
+      this.lampCount = this.enclosure = 0;
       this.carAxles = new Float32Array(4);
       this.carAirHeight = 0;
       this.nearPlane = 0.25; this.farPlane = 1900.0;
@@ -371,13 +373,17 @@
           float nPuddleMax = 0.0;
           for (int k = 0; k < 4; k++) {
             vec2 nuv = uv + offs[k] * uTexel * (isCar ? 1.85 : 1.55);
-            vec4 ns = texture(uScene, nuv);
+            // Read discrete IDs. Linear filtering between gravel and a puddle
+            // otherwise produces the exact alpha range reserved for the car.
+            ivec2 size = textureSize(uScene, 0);
+            vec4 ns = texelFetch(uScene, clamp(ivec2(nuv * vec2(size)), ivec2(0), size - 1), 0);
             float na = ns.a;
             if (na > 0.615 && na < 0.715) nPuddleMax = 1.0;
             float nz = linearDepth(texture(uDepth, nuv).r);
             bool nCar = (na > 0.72 && na < 0.92);
             if (isCar != nCar) {
-              if (min(centerZ, nz) < 30.0) carEdge = max(carEdge, 1.0);
+              float dz = abs(centerZ - nz) / max(min(centerZ, nz), 1.0);
+              if (min(centerZ, nz) < 30.0) carEdge = max(carEdge, smoothstep(0.012, 0.048, dz));
             } else if (isCar && nCar) {
               float dz = abs(centerZ - nz) / max(centerZ, 1.0);
               carEdge = max(carEdge, smoothstep(0.028, 0.080, dz) * 0.82);
@@ -391,12 +397,12 @@
             }
           }
           // Distance-faded architectural/vegetation/prop cel outline (readable on chalets, bridges, tunnels, rocks & foliage)
-          float distFade = smoothstep(88.0, 14.0, centerZ);
+          float distFade = 1.0 - smoothstep(14.0, 88.0, centerZ);
           float isPuddle = (centerA > 0.615 && centerA < 0.715) ? 1.0 : 0.0;
           float nearPuddle = max(isPuddle, nPuddleMax);
-          float depthInk = smoothstep(0.052, 0.15, zMaxDiff) * distFade * (1.0 - nearPuddle * 0.86);
+          float depthInk = smoothstep(0.052, 0.15, zMaxDiff) * distFade * (1.0 - nearPuddle * 0.96);
           // Subtle structural crease ink on near architecture/bridges/tunnels (gated by depth so sky/fog stays untouched)
-          float creaseInk = smoothstep(0.20, 0.44, lumDiff) * smoothstep(42.0, 8.0, centerZ) * 0.48 * (1.0 - nearPuddle);
+          float creaseInk = smoothstep(0.20, 0.44, lumDiff) * (1.0 - smoothstep(8.0, 42.0, centerZ)) * 0.48 * (1.0 - nearPuddle) * smoothstep(0.012,0.035,zMaxDiff);
           worldEdge = max(depthInk * 0.84, creaseInk);
           return vec2(carEdge, worldEdge);
         }
@@ -501,7 +507,8 @@
             col = acc / max(wTot, 0.01);
           }
 
-          vec2 ink = inkAt(vUv, centerS.a, linZ, centerS.rgb);
+          // The brush toggle owns the whole ink pass, including close detail.
+          vec2 ink = uKuwaharaOn > 0.5 ? inkAt(vUv, centerS.a, linZ, centerS.rgb) : vec2(0.0);
           if (ink.x > 0.01 || ink.y > 0.01) {
             float sprayClean = 1.0 - smoothstep(0.48, 0.84, dot(centerS.rgb, vec3(0.333))) * step(vUv.y, 0.38);
             float inkStrength = max(ink.x * 0.88, ink.y * 0.80) * sprayClean;
@@ -872,8 +879,38 @@
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     }
 
+    prepareVehicleLights(segments, car, tunnel) {
+      this.enclosure = tunnel * tunnel * (3 - 2 * tunnel);
+      const out = this.vehicleLamps;
+      let n = 0;
+      // Reject distant stretches before testing positions, including nearby
+      // switchbacks on the other side of a tunnel wall.
+      for (const seg of segments) {
+        if (car.s < seg.sStart - 18 || car.s > seg.sEnd + 18) continue;
+        const lamps = seg.surfMode === 0 ? seg.roadLamps : seg.structureLamps;
+        if (!lamps) continue;
+        for (const lamp of lamps) {
+          const dx = lamp[0] - car.pos[0], dy = lamp[1] - car.pos[1] - 0.8, dz = lamp[2] - car.pos[2];
+          const d2 = dx*dx + dy*dy + dz*dz;
+          if (d2 >= 144 || n >= PV.MAX_VEHICLE_LAMPS) continue;
+          // Fade the last two metres before dropping a source from the list.
+          const t = Math.min(1, (144 - d2) / 44);
+          const fade = t*t*(3 - 2*t);
+          const offset = n++ * 6;
+          out.set(lamp, offset);
+          for (let i = 3; i < 6; i++) out[offset + i] *= fade;
+        }
+      }
+      this.lampCount = n;
+    }
+
     bindSharedPBRUniforms(u, time) {
       const gl = this.gl, L = PV.LIGHT;
+      if (u.uLampCount) {
+        gl.uniform1f(u.uEnclosure, this.enclosure);
+        gl.uniform1i(u.uLampCount, this.lampCount);
+        if (this.lampCount) gl.uniform3fv(u['uVehicleLamps[0]'], this.vehicleLamps, 0, this.lampCount * 6);
+      }
       if (u.uCamPos) gl.uniform3fv(u.uCamPos, this.camPos);
       if (u.uLightDir) gl.uniform3fv(u.uLightDir, L.dir);
       if (u.uLightColor) gl.uniform3fv(u.uLightColor, L.color);

@@ -1137,7 +1137,9 @@
       const charge = demand * Math.max(0, (rev - .22) * .98) + (boost ? .36 : 0);
       this._pressure += (charge - this._pressure) * (1 - Math.exp(-h * (charge > this._pressure ? 5.8 : 12)));
       this._throttleSmooth += (demand - this._throttleSmooth) * (1 - Math.exp(-h * 19));
-      const load = Math.max(this._throttleSmooth, blip * .8);
+      // Let the engine unload before the gear click without faking a pedal
+      // release (which would also fire the turbo and backfire effects).
+      const load = Math.max(this._throttleSmooth * (car.shiftTarget ? car.clutch : 1), blip * .8);
       const idle = Math.max(0, 1 - spN * 10) * (1 - load);
       const lope = idle * (.016 * Math.sin(t * 12) + .009 * Math.sin(t * 20.7));
       const limiting = manual && rev >= .986 && demand > .8;
@@ -2940,7 +2942,6 @@
           camOrbit = null;
           seatTravel = 0;
           if (camMode !== 'chase') setCameraMode('chase');
-          car.manualGear = PV.autoGear(car);
           garage.show(false);
           instant = true;
         }
@@ -3824,10 +3825,11 @@
         blades.draw(renderer, simTime);
         trees.draw(renderer, simTime);
         const isCockpitNow = seatView;
-        car.draw(renderer, simTime, isCockpitNow, track.sectorCount || 1);
         const tunFac = track.tunnelFactor(car.s, activeSeg);
+        renderer.prepareVehicleLights(track.segments, car, tunFac);
+        car.draw(renderer, simTime, isCockpitNow, track.sectorCount || 1);
         const speedNorm = Math.min(1.35, Math.max(0.0, (car.speed - 14.0) / 22.0) + boostView * 0.38);
-        fx.draw(renderer, simTime, tunFac > 0.45, speedNorm, themeId);
+        fx.draw(renderer, simTime, tunFac > 0.45, speedNorm, themeId, track.originOffset);
 
         renderer.finishPostPass(simTime, speedNorm, fx.splashDropEnergy, tunFac, pauseBlend, isCockpitNow ? 1.0 : 0.0, eyeExposure, eyeGlare);
 
@@ -3843,6 +3845,7 @@
       applyLanguage(currentLang, false);
       updateAudioBtn(audio.muted);
       car.speed = car.vLong = 22;
+      car.resetGearbox();
       car.showroom = true;
       car.step(0.016, coasting, track);
       openSettings('garage', true, true);
@@ -4040,6 +4043,7 @@
           paceNotes.reset();
           car.s = typeof carS === 'number' ? carS : 48.0;
           car.lat = 0.0; car.speed = 35.8; car.vLong = 35.8; car.vLat = 0.0; car.headingErr = 0.0; car.yawRate = 0.0; car.driftAngle = 0.0;
+          car.resetGearbox();
           car.step(0.016, { steer: 0, throttle: 0, brake: 0, handbrake: false, boost: false }, track);
           updateCamera(0.016, true);
           updateHUD();

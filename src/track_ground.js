@@ -15,12 +15,17 @@
   const ROAD_HALF_W = 5.6;
   const FORD_EDGE = 6;
   const LAKE_REACH = ROAD_HALF_W + 235;
-  // The ribbon, tire contacts and navigation all use the same river banks.
-  PV.fordDepth = (seg, s) => {
-    if (!seg?.ford) return 0;
-    const t = Math.max(0, Math.min(1, Math.min(s - seg.ford.start, seg.ford.end - s) / FORD_EDGE));
-    return t * t * (3 - 2 * t);
-  };
+  // Raise banks along the trough and ease them back into the natural
+  // verge. Share the profile with the tires, foliage and terrain mesh.
+  function fordBank(ford, s, lat, h) {
+    const r = Math.abs(lat);
+    if (!ford || r <= 4.6 || r >= 12.6) return h;
+    const ramp = t => { t = Math.min(1, Math.max(0,t)); return t*t*(3-2*t); };
+    const along = ramp((Math.min(s - ford.start, ford.end - s) + 24) / 18);
+    const side = ramp((r - 4.6) / 2.6) * ramp((12.6 - r) / 5.4);
+    const high = .53 + .085 * Math.sin(s*.37 + lat);
+    return h + (high - h) * along * side;
+  }
 
   // A constant-radius arc with equal linear curvature ramps at both ends.
   // Its integrated heading reaches the requested angle even between mesh samples.
@@ -631,11 +636,14 @@
           float waterLvl = mix(0.16, 0.39, gWet) + vAttr.y * 0.22 + (puddlePatch - 0.5) * 0.38 + (puddleBreak - 0.5) * 0.28 - ditchZone * 0.08;
           // The same long ruts that load the tires, with local gravel detail.
           float rutPool = clamp(sin(vAttr.z * 0.22) + 0.15, 0.0, 1.0);
-          waterLvl += 0.06 * rutPool * smoothstep(0.28, 1.0, gWet) + 0.20 * ford;
+          waterLvl += 0.06 * rutPool * smoothstep(0.28, 1.0, gWet);
           float roadArea = 1.0 - smoothstep(0.82, 0.99, vAttr.x + (edgeFbm - 0.5) * 0.18);
           float waterDepth = (waterLvl - surfH) * roadArea;
 
           float puddleMask   = smoothstep(0.012, 0.056, waterDepth) * (1.0 - smoothstep(0.68, 0.88, gravelStones) * 0.58) * smoothstep(0.14, 0.52, gWet);
+          // Wet gravel remains visible through the pool. No second
+          // specular surface or reflected car underneath the ford.
+          puddleMask *= 1.0 - ford;
           float shallowWater = smoothstep(0.014, 0.15, waterDepth);
           float capillaryRim = smoothstep(-0.15, 0.028, waterDepth) * (1.0 - puddleMask * 0.65) * roadArea * mix(0.22, 1.0, gWet);
 
@@ -894,9 +902,10 @@
           float horizonDissolve = smoothstep(195.0, 480.0, viewDist);
           col = mix(col, uFogColor, horizonDissolve * 0.94);
           // Encode puddle wetness into alpha (0.94..1.00 -> normal terrain; 0.62..0.71 -> reflective puddle for SSR pass!)
-          // Round 8: Smooth puddle alpha transition eliminates 1px contour rim around icy snow-peak puddles!
-          float pMaskRoad = smoothstep(0.16, 0.30, puddleMask) * smoothstep(1.06, 0.94, vAttr.x);
-          float outAlpha = mix(1.0, 0.62 + clamp(puddleMask, 0.0, 1.0) * 0.09 * contact * contact, pMaskRoad);
+          // Fade reflectivity inside the puddle ID range. Interpolating
+          // material IDs into terrain would tag wet edges as car paint.
+          float wetRoad = smoothstep(0.16, 0.30, puddleMask) * (1.0 - smoothstep(0.94, 1.06, vAttr.x));
+          float outAlpha = wetRoad > 0.0 ? 0.62 + wetRoad * clamp(puddleMask, 0.0, 1.0) * 0.09 * contact * contact : 1.0;
           fragColor = vec4(col, outAlpha);
         }
       `);
@@ -1237,7 +1246,7 @@
             float g1 = sin(dot(wp, vec2(0.073, 0.051)) + uTime * 1.05) * 0.085;
             float g2 = sin(dot(wp, vec2(-0.049, 0.092)) - uTime * 1.32) * 0.062;
             float g3 = sin(dot(wp, vec2(0.118, -0.077)) + uTime * 1.68) * 0.036;
-            wH = (g1 + g2 + g3) * shoreAmp * (aCol.b < .1 ? .26 : 1.0);
+            wH = (g1 + g2 + g3) * shoreAmp * step(.1, aCol.b);
             p.y += wH;
           }
           vWorldPos = p; vNrm = aNrm; vUv = aUv; vCol = aCol; vWaveH = wH;
@@ -1397,7 +1406,7 @@
             envRefl = mix(envRefl, forestCol, forestMask * 0.94);
 
             float shoreDist = isRiver > 0.5 ? (1.0 - abs(vUv.x * 2.0 - 1.0)) : vUv.x;
-            float waterDepthM = vCol.b < .1 ? .14 : clamp(pow(max(shoreDist, 0.0), 1.35) * (isRiver > 0.5 ? 7.5 : 16.0), 0.04, 16.0);
+            float waterDepthM = vCol.b < .1 ? max(0.0, vCol.r) : clamp(pow(max(shoreDist, 0.0), 1.35) * (isRiver > 0.5 ? 7.5 : 16.0), 0.04, 16.0);
             vec2 refractWp = wp + N.xz * clamp(waterDepthM * 0.26, 0.08, 0.95);
             float sandTone = waterFbm(refractWp * 0.38);
             float cobble = waterNoise(refractWp * 3.2) * 0.55 + waterNoise(refractWp * 8.4 + 2.7) * 0.45;
@@ -1459,6 +1468,12 @@
             col = mix(col, applyFog(col, vWorldPos), clamp(0.34 + farEdgeMist * 0.62, 0.0, 0.94));
             float coveFade = clamp(vCol.r, 0.0, 1.0) * (isRiver > 0.5 ? 1.0 : (1.0 - smoothstep(0.90, 1.0, vUv.x)));
             float alpha = mix(0.28, 0.97, smoothstep(0.0, 0.22, shoreDist)) * smoothstep(0.0, 0.025, shoreDist) * coveFade;
+            if (vCol.b < .1) {
+              // A shallow pool reveals the gravel near shore. Keep wave
+              // normals and rain ripples but never lift the water off the bed.
+              float shallows = smoothstep(0.004, 0.085, waterDepthM);
+              alpha = shallows * (0.32 + 0.22 * smoothstep(0.04,0.22,waterDepthM) + 0.13*fres);
+            }
             if (alpha < 0.003) discard;
             fragColor = vec4(col, alpha);
             return;
@@ -1695,7 +1710,7 @@
       const straight = runway || crossing || (!plannedShape && type === 'straight');
       const segLen = runway ? 360 + 12 * Math.floor(this._rand() * 7)
         : tpl.surfMode === 0 ? ROAD_SEG_LEN : SPECIAL_SEG_LEN;
-      const segSamples = Math.max(24, Math.round(segLen / DS));
+      const segSamples = Math.max(24, Math.round(segLen / DS)) * (crossing ? 2 : 1);
       const segDS = segLen / segSamples;
       const bends = plannedShape && !straight ? this._planBends(plannedShape, sStart, segLen) : null;
       const jumpS = runway ? sStart + segDS * Math.round(segSamples * (.50 + .14 * this._rand())) : null;
@@ -1896,7 +1911,7 @@
         } else if (crossing) {
           const d = s + segDS / 2 - mid, r = Math.abs(d);
           // Gradual banks keep the tires in contact as the road dips into water.
-          pitch = .045 * Math.sign(d) * smoothstep(18, 26, r) * (1 - smoothstep(29, 62, r));
+          pitch = .050 * Math.sign(d) * smoothstep(10, 34, r) * (1 - smoothstep(34, 73, r));
         } else if (elevProfile === 'flat_plain') {
           pitch = elevAmp * 0.35 * Math.sin(u * Math.PI * 2.0) * endFade;
         } else if (elevProfile === 'climb_steep') {
@@ -1916,7 +1931,7 @@
         pitch = Math.max(-0.165, Math.min(0.165, pitch));
         if (i === 0 || i === segSamples) pitch = 0.0;
 
-        const bank = bends ? curv * 4.8 : (i === 0 || i === segSamples) ? 0.0 : (tpl.bank * sign * curvWave * 0.85);
+        const bank = crossing ? 0 : bends ? curv * 4.8 : (i === 0 || i === segSamples) ? 0.0 : (tpl.bank * sign * curvWave * 0.85);
         const fwd = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
         const fl = Math.hypot(fwd[0], fwd[1], fwd[2]) || 1;
         fwd[0]/=fl; fwd[1]/=fl; fwd[2]/=fl;
@@ -1935,6 +1950,7 @@
         }
       }
       const last = pts[pts.length - 1];
+      if (ford) ford.level = pts[segSamples / 2].pos[1] + .205;
       // Second differences of the mesh heights for continuous slope and
       // curvature between samples. Keep the end heights exact at seams.
       for (let i = 0; i <= segSamples; ++i) {
@@ -2060,7 +2076,7 @@
       const u = Math.abs(clampedLat) / ROAD_HALF_W;
       const rut = Math.exp(-Math.pow((u - 0.42) / 0.22, 2)) * 0.06;
       const prof = 0.04 * (1.0 - u * u) - rut - (u > 0.85 ? (u - 0.85) * 0.8 : 0);
-      return y + bankY + prof;
+      return y + bankY + fordBank(seg.ford, s, clampedLat, prof);
     }
 
     _clearanceCapY(wx, wz, skipSegId, isWater, currentS) {
@@ -2211,6 +2227,7 @@
           const sideProf = latEff < 0 ? profL : profR;
           // CRITICAL ANTI-CLIPPING FIX: evaluate terrain height at compressed physical lateral distance latEff (eliminates 75-deg inner-curve spikes!)
           let h = this._evalContinuousHeight(sideProf, latEff, p.s, seg.surfMode, u);
+          if (seg.ford) h = fordBank(seg.ford, p.s, latEff, h);
           // The gravel crown reaches +38 mm. Keep it below the +30 mm
           // bridge/tunnel deck even in the uncarved portal transition.
           if (underDeck && Math.abs(latEff) <= ROAD_HALF_W) h = Math.min(h, -0.045);
@@ -2286,7 +2303,7 @@
         seg.roadMesh = PV.createMesh(this.gl, { positions: rPos, normals: rNrm, uvs: rUv, colors: rAttr, indices: rIdx });
       }
       seg.structMesh = this._buildSetPieceMesh(seg);
-      seg.waterMesh = this._buildWaterMesh(seg);
+      seg.waterMesh = this._buildWaterMesh(seg, grid);
     }
 
     // A lake's outer triangles can span 43 m. Lowering their vertices alone
@@ -2321,7 +2338,7 @@
       return changed;
     }
 
-    _buildWaterMesh(seg) {
+    _buildWaterMesh(seg, grid) {
       const pts = seg.pts, N = pts.length;
       const tid = seg.themeId || 0;
       if (seg.surfMode === 2) { seg.waterMode = -1; return null; }
@@ -2333,24 +2350,29 @@
       for (let i = 0; i < N; i++) if (pts[i].pos[1] < minY) minY = pts[i].pos[1];
 
       if (seg.ford) {
-        // One horizontal sheet across the sunken road, extending into both
-        // banks. The bed stays visible below shallow, moving water.
+        // Use the same triangles as the bed. Signed depth interpolates to
+        // zero exactly where the waterline intersects either bank, including
+        // the gravel crown and tire ruts. Skip wholly dry triangles.
         seg.waterMode = 0;
-        const lats = [-20, -12, -7, 0, 7, 12, 20];
-        const cols = lats.length;
-        for (const p of pts) {
-          if (p.s < seg.ford.start - DS || p.s > seg.ford.end + DS) continue;
-          const fade = PV.fordDepth(seg, p.s);
+        const first = CROSS_LATS.indexOf(-7.2), last = CROSS_LATS.indexOf(7.2);
+        const cols = last - first + 1;
+        const addWet = (a,b,c) => {
+          if (Math.max(col[a*3],col[b*3],col[c*3]) > 0) idx.push(a,b,c);
+        };
+        for (let i = 0; i < N; i++) {
+          const s = pts[i].s;
+          if (s < seg.ford.start - 3*DS || s > seg.ford.end + 3*DS) continue;
           const base = pos.length / 3;
-          for (let j = 0; j < cols; j++) {
-            const lat = lats[j];
-            pos.push(p.pos[0] + p.right[0] * lat, minY + .175, p.pos[2] + p.right[2] * lat);
+          for (let j = first; j <= last; j++) {
+            const [x, y, z] = grid[i][j];
+            pos.push(x, seg.ford.level, z);
             nrm.push(0, 1, 0);
-            uv.push(.5 + lat / 40, (p.s - seg.ford.start) / (seg.ford.end - seg.ford.start));
-            col.push(fade * .63, 1, 0);
-            if (base && j) {
-              const a = base + j - cols - 1, b = a + cols;
-              idx.push(a, a + 1, b, a + 1, b + 1, b);
+            uv.push(.5 + CROSS_LATS[j] / 14.4, (s - seg.ford.start) / (seg.ford.end - seg.ford.start));
+            col.push(seg.ford.level - y, 1, 0);
+            if (base && j > first) {
+              const a = base + j - first - cols - 1, b = a + cols;
+              addWet(a, a+1, b);
+              addWet(a+1, b+1, b);
             }
           }
         }
@@ -2479,6 +2501,10 @@
     _buildSetPieceMesh(seg) {
       const pts = seg.pts, N = pts.length;
       const pos = [], nrm = [], uv = [], col = [], idx = [];
+      // Rebuild light positions with the mesh, including on origin shifts.
+      seg.structureLamps = [];
+      const light = (p, c, power) => seg.structureLamps.push(
+        [p[0], p[1], p[2], c[0] * power, c[1] * power, c[2] * power]);
 
       // matId encoded in uv.y: 0=Steel, 1=StoneMasonry, 2=Timber, 3=TunnelConcrete, 4=Emissive, 5=Reflector
       const addQuad = (p0, p1, p2, p3, c, matId, uVal, endColor = c) => {
@@ -2832,6 +2858,7 @@
             addCylinder(ptA(p0, latIn + side * 0.45, 1.62, f0 * 0.25), ptA(p0, latIn + side * 0.45, 2.08, f0 * 0.25), 0.34, 8, stoneCap, 1);
             addCylinder(ptA(p0, latIn + side * 0.45, 2.08, f0 * 0.25), ptA(p0, latIn + side * 0.45, 2.34, f0 * 0.25), 0.16, 6, steelFlange, 0);
             addCylinder(ptA(p0, latIn + side * 0.45, 2.34, f0 * 0.25), ptA(p0, latIn + side * 0.45, 2.66, f0 * 0.25), 0.20, 6, amberLamp, 4);
+            light(ptA(p0, latIn + side * 0.45, 2.50, f0 * 0.25), amberLamp, 0.95);
             addCylinder(ptA(p0, latIn + side * 0.45, 2.66, f0 * 0.25), ptA(p0, latIn + side * 0.45, 2.86, f0 * 0.25), 0.28, 6, steelFlange, 0);
           }
         }
@@ -2995,7 +3022,7 @@
 
         // A single shell in the mounting surface's local frame. Adjacent
         // rings share edges, so no metal face can cover the diffuser.
-        const addLamp = (point, halfW, halfH, caseDepth, glassDepth, color) => {
+        const addLamp = (point, halfW, halfH, caseDepth, glassDepth, color, power) => {
           const ring = (w, h, d) => [
             point(-w, -h, d), point(w, -h, d), point(w, h, d), point(-w, h, d)
           ];
@@ -3011,13 +3038,14 @@
             addQuad(inset[k], inset[j], lens[j], lens[k], color, 4);
           }
           addQuad(lens[0], lens[1], lens[2], lens[3], color, 4);
+          light(point(0, 0, caseDepth + glassDepth), color, power);
         };
         const wallLamp = (p, side, height, along, color) => {
           // Carry the face past the inside edge of the curved steel ribs.
           const inner = Math.sqrt((R - 0.34) ** 2 - (height + 0.21) ** 2);
           const mount = Math.sqrt(R * R - (height - 0.21) ** 2) + 0.02;
           addLamp((u, v, d) => ptOff(p, side * (mount - d), height + v, along - side * u),
-                  0.17, 0.21, mount - inner + 0.025, 0.18, color);
+                  0.17, 0.21, mount - inner + 0.025, 0.18, color, color === greenExit ? 0.09 : 0.36);
         };
 
         // 1. Smoothly Sculpted Mountain Overburden Massif recessed cleanly BEHIND the portal massif collars (tStart+2..tEnd-2, ZERO flat visor sticking over portal!)
@@ -3142,13 +3170,14 @@
           // Expose the full diffuser below the crown rib and conduit.
           if (i >= FIRST_LAMP && (i - FIRST_LAMP) % LAMP_STRIDE === 0) {
             addLamp((u, v, d) => ptOff(p0, u, H - 0.28 - d, -v),
-                    0.95, 0.24, 0.18, 0.22, lampC);
+                    0.95, 0.24, 0.18, 0.22, lampC, 1.0);
             // Offset bowls to the right of the strips, opposite the exit signs.
             if (i % 6 === 1) {
               const pendant = drop => ptAt(pts[i - 1], 1.45, H - drop);
               addCylinder(pendant(0.30), pendant(0.82), 0.04, 6, ribC, 0);
               addCylinder(pendant(0.82), pendant(0.98), 0.36, 10, ribC, 0);
               addCylinder(pendant(0.98), pendant(1.18), 0.26, 10, lampC, 4, true);
+              light(pendant(1.08), lampC, 0.32);
             }
             for (const side of [-1, 1]) wallLamp(p0, side, 1.51, 0.75, amberC);
           }
@@ -3167,7 +3196,7 @@
             const sign = pts[i - 1];
             addBeam(ptAt(sign, -1.35, H - 0.10), ptAt(sign, -1.35, H - 0.58), 0.04, ribC, 0);
             addLamp((u, v, d) => ptOff(sign, u - 1.35, H - 0.73 + v, 0.08 - d),
-                    0.46, 0.17, 0.16, 0.06, greenExit);
+                    0.46, 0.17, 0.16, 0.06, greenExit, 0.12);
           }
         }
 
@@ -3305,7 +3334,7 @@
             const lx = side * (R + 1.85);
             const ly = H * 0.78;
             addLamp((u, v, d) => ptOff(pPortal, lx - dirSign * u, ly + v, dirSign * (0.52 + d)),
-                    0.24, 0.38, 0.19, 0.095, [4.2, 2.85, 0.95]);
+                    0.24, 0.38, 0.19, 0.095, [4.2, 2.85, 0.95], 1.0);
           }
         };
 
@@ -3414,6 +3443,7 @@
       const profR = sp.seg.rightStart + (sp.seg.rightEnd - sp.seg.rightStart) * sm;
       const sideProf = latEff < 0 ? profL : profR;
       let h = this._evalContinuousHeight(sideProf, latEff, s, sp.seg.surfMode, u);
+      if (sp.seg.ford) h = fordBank(sp.seg.ford, s, latEff, h);
       if (sp.seg.surfMode === 1 && Math.abs(latEff) <= ROAD_HALF_W + 30.0) {
         const gDrop = Math.min(1.0, Math.min(Math.max(0, u - 0.02) / 0.07, Math.max(0, 0.98 - u) / 0.07));
         const gSm = gDrop * gDrop * (3.0 - 2.0 * gDrop);

@@ -1275,6 +1275,7 @@
         in vec2 vUv;
         in float vMatId;
         ${PV.PBR_GLSL}
+        ${PV.VEHICLE_LIGHT_GLSL}
         out vec4 fragColor;
         void main() {
           int mid = int(vMatId + 0.5);
@@ -1364,6 +1365,7 @@
           float ambLum = clamp(dot(uLightColor, vec3(0.30, 0.55, 0.15)), 0.35, 1.35);
           float cabinFill = 0.24 + 0.28 * max(N.y * 0.5 + 0.5, 0.0) + 0.18 * max(dot(N, V), 0.0);
           col += albedo * vec3(0.38, 0.44, 0.52) * cabinFill * mix(0.42, 1.05, clamp(ambLum, 0.0, 1.0));
+          col = vehicleLighting(col, vWorldPos, N, V, albedo, rough, metal, clearcoat, mid >= 19 ? 0.12 : 0.42);
           col += emissive;
           fragColor = vec4(col, outAlpha);
         }

@@ -306,40 +306,48 @@
   // Unified 6-Speed Sequential Rally Gearbox Telemetry (keeps Cockpit LCD, Wheel OLED, HUD & Spatial Audio 100% phase-locked!)
   // Relative wheel torque and road speed per engine revolution, stock/short/long.
   PV.BOOST_MIN = 10;
-  const GEAR_TOPS = [0, 38, 68, 98, 128, 158, 215];
+  // Road speed at redline, not automatic shift points. Progressively closer
+  // ratios keep the engine in the power band in the higher gears.
+  const GEAR_TOPS = [0, 50, 76, 103, 132, 168, 215];
+  PV.REDLINE = 7500;
+  PV.SHIFT_TIME = 0.15;
   const gearbox = (drive, speed) => ({
     drive, speed, baseLimit: 43 * speed, boostLimit: 55.5 * speed, redlineLimit: GEAR_TOPS[6] / 3.6 * speed,
   });
   PV.GEARBOXES = [gearbox(1, 1), gearbox(1.12, 0.90), gearbox(0.90, 1.10)];
   PV.getGearbox = car => PV.GEARBOXES[car?.setup?.gearbox] || PV.GEARBOXES[0];
   PV.gearLimit = (car, gear) => GEAR_TOPS[gear] * PV.getGearbox(car).speed / 3.6;
-  PV.autoGear = car => {
-    const speed = Math.max(0, car?.speed || 0) * 3.6 / PV.getGearbox(car).speed;
-    let gear = 1;
-    while (gear < 6 && speed > GEAR_TOPS[gear]) gear++;
-    return gear;
+  // Only longitudinal wheel speed drives the input shaft. A sideways
+  // slide or activating boost cannot instantly change the engine speed.
+  PV.shaftRPM = (car, gear) => {
+    const speed = Math.abs(car?.vLong ?? car?.speed ?? 0);
+    const limit = gear < 0 ? 31 / 3.6 : PV.gearLimit(car, gear);
+    return speed * PV.REDLINE / limit;
+  };
+  PV.engineRPM = (car, gear) => {
+    const idle = 1100;
+    if (!gear) return idle;
+    // Match revs to the incoming gear while the manual clutch is open.
+    // Changing the selected ratio midway must not cause a second RPM jump.
+    const target = gear > 0 && car?.shiftTarget;
+    const rpm = Math.min(PV.REDLINE, Math.max(idle, PV.shaftRPM(car, target || gear)));
+    const duration = target ? car.shiftDuration : PV.SHIFT_TIME;
+    if (gear < 0 || !(car?.shiftElapsed < duration)) return rpm;
+    const t = car.shiftElapsed / duration;
+    return car.shiftFromRPM + (rpm - car.shiftFromRPM) * t*t*(3 - 2*t);
   };
   PV.getDrivetrainTelemetry = function (car, out) {
     const t = out || {};
     const kmh = Math.max(0, (car && car.speed ? car.speed : 0) * 3.6);
-    // Map forward speed to the stock shift table. Reverse has its own fixed gear.
-    const shiftKmh = car?.reversing ? kmh : kmh / PV.getGearbox(car).speed;
     const manual = car?.manual && !car.autoDemo && !car.showroom;
-    const gear = car?.reversing ? -1 : manual ? car.manualGear : kmh < 4 ? 0 : PV.autoGear(car);
-    const lowK = gear > 0 ? GEAR_TOPS[gear - 1] * 0.72 : 0;
-    const hiK = gear > 0 ? GEAR_TOPS[gear] : (gear < 0 ? 31 : 38);
-    const baseNorm = manual && gear > 0
-      ? Math.max(0, Math.min(1, shiftKmh / hiK))
-      : gear === 0 ? 0.14 : Math.max(0.24, Math.min(0.96, (shiftKmh - lowK) / Math.max(12, hiK - lowK)));
-    const boostAdd = (car && car.boosting) ? 0.08 : 0.0;
-    const driftSlip = Math.min(0.10, Math.abs(car && car.driftAngle ? car.driftAngle : 0) * 0.18);
-    const rpmNorm = Math.max(0.14, Math.min(0.99, baseNorm + boostAdd + driftSlip));
+    const stopped = !manual && kmh < 0.5 && !car?.prevThrottle;
+    const gear = car?.reversing ? -1 : stopped ? 0 : car.gear;
     t.kmh = kmh;
     t.gear = gear;
     t.manual = !!manual;
     t.gearLabel = gear < 0 ? 'R' : (gear === 0 ? 'N' : String(gear));
-    t.rpmNorm = rpmNorm;
-    t.rpm = Math.round(1350 + rpmNorm * 6150);
+    t.rpm = Math.round(PV.engineRPM(car, gear));
+    t.rpmNorm = t.rpm / PV.REDLINE;
     t.unlimited = car?.gameMode === 'cruise';
     t.boostPct = t.unlimited ? 100 : Math.max(0, Math.min(100, Math.floor(car?.boost || 0)));
     return t;
@@ -681,6 +689,38 @@ vec3 applyFog(vec3 color, vec3 worldPos) {
   vec3 farHazeCol  = uFogColor * vec3(0.95, 1.00, 1.06) + uLightColor * mie * 0.22;
   vec3 fogCol = mix(nearMistCol, farHazeCol, smoothstep(55.0, 260.0, dist));
   return mix(color, fogCol, f);
+}
+`;
+
+  // Only the car and the cockpit evaluate nearby fixtures. Each pair is
+  // a world-space lens centre and its linear RGB intensity.
+  PV.MAX_VEHICLE_LAMPS = 16;
+  PV.VEHICLE_LIGHT_GLSL = /* glsl */ `
+uniform int uLampCount;
+uniform vec3 uVehicleLamps[${PV.MAX_VEHICLE_LAMPS * 2}];
+uniform float uEnclosure;
+
+vec3 vehicleLighting(vec3 outdoor, vec3 pos, vec3 N, vec3 V, vec3 base,
+                     float rough, float metal, float coat, float transmission) {
+  // The vault blocks the sun and sky, but not lamps or self-lit instruments.
+  vec3 col = mix(outdoor, outdoor * 0.16 + base * vec3(0.095, 0.074, 0.058), uEnclosure);
+  vec3 local = vec3(0.0);
+  vec3 R = reflect(-V, N);
+  float gloss = 1.0 - rough;
+  vec3 specTint = mix(vec3(0.16 + 0.32 * coat), base, metal) * gloss;
+  for (int i = 0; i < uLampCount; ++i) {
+    vec3 delta = uVehicleLamps[2*i] - pos;
+    float d2 = max(dot(delta, delta), 0.01);
+    vec3 L = delta * inversesqrt(d2);
+    float edge = max(0.0, 1.0 - d2 / 144.0);
+    float flux = edge * edge * 18.0 / (18.0 + d2);
+    float nl = max(0.0, dot(N, L));
+    // A soft lobe keeps reflections on wet glass and paint stable at speed.
+    float highlight = pow(max(0.0, dot(R, L)), 4.0 + 22.0 * gloss);
+    vec3 diffuse = base * (1.0 - 0.6 * metal) * (0.075 + 0.76 * nl);
+    local += uVehicleLamps[2*i+1] * flux * (diffuse + specTint * highlight * smoothstep(0.0, 0.2, nl));
+  }
+  return col + transmission * local / (1.0 + 0.38 * local);
 }
 `;
 

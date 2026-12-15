@@ -740,6 +740,7 @@
     return mergeParts(parts);
   }
 
+  const startPods = [-3.6, -1.2, 1.2, 3.6];
   // Open-Lattice Steel Box-Truss Rally Checkpoint Gantry + Green-Cyan LED Start Pods (1:1 matches image_4db044.png!)
   function buildRallyArchGeo() {
     const concrete = [0.22, 0.24, 0.25], steel = [0.14, 0.17, 0.20], steelLight = [0.36, 0.40, 0.44];
@@ -800,7 +801,7 @@
       parts.push(makeCurvedTube([[gx, h + 0.94, 0.26], [gx + 0.72, h + 0.47, 0.26], [gx + 1.45, h, 0.26]], 0.036, 0.036, 4, steelLight));
     }
     // 4 Glowing Emerald-Cyan LED Start-Light Pods hanging underneath gantry (1:1 matches image_4db044.png!)
-    for (const lx of [-3.6, -1.2, 1.2, 3.6]) {
+    for (const lx of startPods) {
       parts.push(makeBoxPart(lx, h - 0.16, 0, 0.76, 0.18, 0.26, steel));
       parts.push(makeBoxPart(lx, h - 0.24, 0, 0.62, 0.12, 0.30, startGreen));
     }
@@ -1945,6 +1946,19 @@
 
       for (let si = 0; si < track.segments.length; si++) {
         const seg = track.segments[si];
+        seg.roadLamps = [];
+        // Transform the lens centre exactly like the instanced mesh. Only
+        // register a lamp if its instance fitted in the draw buffer.
+        const addLamp = (mesh, idx, x, y, z, scale, yaw) => {
+          const count = push(mesh, idx, x, y, z, scale, yaw, 1.0, 0, 1.0);
+          if (count === idx) return idx;
+          const lens = (dx, height, r, g, b) => seg.roadLamps.push([
+            x + Math.cos(yaw) * dx * scale, y + height * scale, z - Math.sin(yaw) * dx * scale, r, g, b]);
+          if (mesh === this.lamps) lens(0.88, 4.20, 3.3, 2.35, 0.94);
+          else if (mesh === this.stoneLanterns) lens(0, 2.02, 2.1, 1.39, 0.50);
+          else for (const dx of startPods) lens(dx, 5.51, 0.05, 0.40, 0.30);
+          return count;
+        };
         const isNear3D = (mask & (1 << si)) !== 0;
         const s0 = seg.sStart, s1 = seg.sEnd, segLen = Math.max(60.0, s1 - s0), seedBase = seg.id * 1000;
         const isBridge = seg.surfMode === 1;
@@ -2208,7 +2222,7 @@
                 const llat = cabSide * (RW + 1.55);
                 const lx = sp.pos[0] + sp.right[0] * llat, lz = sp.pos[2] + sp.right[2] * llat;
                 const ly = track.sampleGroundY(cs, llat) - 0.08;
-                cLamp = push(this.lamps, cLamp, lx, ly, lz, 1.0, sp.yaw + (cabSide > 0 ? Math.PI : 0), 1.0, 0, 1.0);
+                cLamp = addLamp(this.lamps, cLamp, lx, ly, lz, 1.0, sp.yaw + (cabSide > 0 ? Math.PI : 0));
                 if (ci === 0) {
                   const ts = Math.min(s1 - 8, cs + 14);
                   const tsp = track.sampleAtS(ts);
@@ -2318,7 +2332,7 @@
               const effL = track.mapLat ? track.mapLat(sp, llat) : llat;
               const lx = sp.pos[0] + sp.right[0] * effL, lz = sp.pos[2] + sp.right[2] * effL;
               const ly = track.sampleGroundY(sJit, llat) - 0.08;
-              cSLant = push(this.stoneLanterns, cSLant, lx, ly, lz, 0.92 + hl * 0.18, sp.yaw + (hl - 0.5) * 0.55, 1.0, 0, 1.0);
+              cSLant = addLamp(this.stoneLanterns, cSLant, lx, ly, lz, 0.92 + hl * 0.18, sp.yaw + (hl - 0.5) * 0.55);
               cAO = push(this.contactAO, cAO, lx, ly + 0.08, lz, 1.1, 0, 0.44, 0, 0);
               lantCount++;
             }
@@ -2392,7 +2406,7 @@
             const as = s0 + Math.min(36, segLen * 0.16);
             const sp = track.sampleAtS(as);
             if (sp) {
-              cArch = push(this.arches, cArch, sp.pos[0], sp.pos[1] - 0.08, sp.pos[2], 1.0, sp.yaw, 1.0, 0, 1.0);
+              cArch = addLamp(this.arches, cArch, sp.pos[0], sp.pos[1] - 0.08, sp.pos[2], 1.0, sp.yaw);
               // Pair of tall fluttering rally feather flags flanking every checkpoint approach (matches ref_03 & ref_09!)
               for (const fs of [-1, 1]) {
                 const fsp = track.sampleAtS(Math.max(s0 + 4, as - 14));

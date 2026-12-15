@@ -1970,39 +1970,42 @@ high:    { label: 'ULTRA',    dpr: 1.00, shadowSize: 2048, msaa: 4, bloom: true,
 xultra: { label: 'XULTRA',   dpr: 1.00, shadowSize: 4096, msaa: 4, bloom: true,  kuwahara: false, ssr: true, lensQuality: 3, grassDensity: 1.00, rainScale: 1.25, fogNear: 48, fogFar: 980 },
 };
 PV.BOOST_MIN = 10;
-const GEAR_TOPS = [0, 38, 68, 98, 128, 158, 215];
+const GEAR_TOPS = [0, 50, 76, 103, 132, 168, 215];
+PV.REDLINE = 7500;
+PV.SHIFT_TIME = 0.15;
 const gearbox = (drive, speed) => ({
 drive, speed, baseLimit: 43 * speed, boostLimit: 55.5 * speed, redlineLimit: GEAR_TOPS[6] / 3.6 * speed,
 });
 PV.GEARBOXES = [gearbox(1, 1), gearbox(1.12, 0.90), gearbox(0.90, 1.10)];
 PV.getGearbox = car => PV.GEARBOXES[car?.setup?.gearbox] || PV.GEARBOXES[0];
 PV.gearLimit = (car, gear) => GEAR_TOPS[gear] * PV.getGearbox(car).speed / 3.6;
-PV.autoGear = car => {
-const speed = Math.max(0, car?.speed || 0) * 3.6 / PV.getGearbox(car).speed;
-let gear = 1;
-while (gear < 6 && speed > GEAR_TOPS[gear]) gear++;
-return gear;
+PV.shaftRPM = (car, gear) => {
+const speed = Math.abs(car?.vLong ?? car?.speed ?? 0);
+const limit = gear < 0 ? 31 / 3.6 : PV.gearLimit(car, gear);
+return speed * PV.REDLINE / limit;
+};
+PV.engineRPM = (car, gear) => {
+const idle = 1100;
+if (!gear) return idle;
+const target = gear > 0 && car?.shiftTarget;
+const rpm = Math.min(PV.REDLINE, Math.max(idle, PV.shaftRPM(car, target || gear)));
+const duration = target ? car.shiftDuration : PV.SHIFT_TIME;
+if (gear < 0 || !(car?.shiftElapsed < duration)) return rpm;
+const t = car.shiftElapsed / duration;
+return car.shiftFromRPM + (rpm - car.shiftFromRPM) * t*t*(3 - 2*t);
 };
 PV.getDrivetrainTelemetry = function (car, out) {
 const t = out || {};
 const kmh = Math.max(0, (car && car.speed ? car.speed : 0) * 3.6);
-const shiftKmh = car?.reversing ? kmh : kmh / PV.getGearbox(car).speed;
 const manual = car?.manual && !car.autoDemo && !car.showroom;
-const gear = car?.reversing ? -1 : manual ? car.manualGear : kmh < 4 ? 0 : PV.autoGear(car);
-const lowK = gear > 0 ? GEAR_TOPS[gear - 1] * 0.72 : 0;
-const hiK = gear > 0 ? GEAR_TOPS[gear] : (gear < 0 ? 31 : 38);
-const baseNorm = manual && gear > 0
-? Math.max(0, Math.min(1, shiftKmh / hiK))
-: gear === 0 ? 0.14 : Math.max(0.24, Math.min(0.96, (shiftKmh - lowK) / Math.max(12, hiK - lowK)));
-const boostAdd = (car && car.boosting) ? 0.08 : 0.0;
-const driftSlip = Math.min(0.10, Math.abs(car && car.driftAngle ? car.driftAngle : 0) * 0.18);
-const rpmNorm = Math.max(0.14, Math.min(0.99, baseNorm + boostAdd + driftSlip));
+const stopped = !manual && kmh < 0.5 && !car?.prevThrottle;
+const gear = car?.reversing ? -1 : stopped ? 0 : car.gear;
 t.kmh = kmh;
 t.gear = gear;
 t.manual = !!manual;
 t.gearLabel = gear < 0 ? 'R' : (gear === 0 ? 'N' : String(gear));
-t.rpmNorm = rpmNorm;
-t.rpm = Math.round(1350 + rpmNorm * 6150);
+t.rpm = Math.round(PV.engineRPM(car, gear));
+t.rpmNorm = t.rpm / PV.REDLINE;
 t.unlimited = car?.gameMode === 'cruise';
 t.boostPct = t.unlimited ? 100 : Math.max(0, Math.min(100, Math.floor(car?.boost || 0)));
 return t;
@@ -2289,6 +2292,30 @@ vec3 nearMistCol = uFogColor * vec3(1.04, 1.06, 1.08);
 vec3 farHazeCol = uFogColor * vec3(0.95, 1.00, 1.06) + uLightColor * mie * 0.22;
 vec3 fogCol = mix(nearMistCol, farHazeCol, smoothstep(55.0, 260.0, dist));
 return mix(color, fogCol, f);
+}`;
+PV.MAX_VEHICLE_LAMPS = 16;
+PV.VEHICLE_LIGHT_GLSL =  `uniform int uLampCount;
+uniform vec3 uVehicleLamps[${PV.MAX_VEHICLE_LAMPS * 2}];
+uniform float uEnclosure;
+vec3 vehicleLighting(vec3 outdoor, vec3 pos, vec3 N, vec3 V, vec3 base,
+float rough, float metal, float coat, float transmission) {
+vec3 col = mix(outdoor, outdoor * 0.16 + base * vec3(0.095, 0.074, 0.058), uEnclosure);
+vec3 local = vec3(0.0);
+vec3 R = reflect(-V, N);
+float gloss = 1.0 - rough;
+vec3 specTint = mix(vec3(0.16 + 0.32 * coat), base, metal) * gloss;
+for (int i = 0; i < uLampCount; ++i) {
+vec3 delta = uVehicleLamps[2*i] - pos;
+float d2 = max(dot(delta, delta), 0.01);
+vec3 L = delta * inversesqrt(d2);
+float edge = max(0.0, 1.0 - d2 / 144.0);
+float flux = edge * edge * 18.0 / (18.0 + d2);
+float nl = max(0.0, dot(N, L));
+float highlight = pow(max(0.0, dot(R, L)), 4.0 + 22.0 * gloss);
+vec3 diffuse = base * (1.0 - 0.6 * metal) * (0.075 + 0.76 * nl);
+local += uVehicleLamps[2*i+1] * flux * (diffuse + specTint * highlight * smoothstep(0.0, 0.2, nl));
+}
+return col + transmission * local / (1.0 + 0.38 * local);
 }`;
 PV.compileShader = function (gl, type, src) {
 const sh = gl.createShader(type);
@@ -3609,6 +3636,8 @@ this.width = 1280; this.height = 720;
 this.viewMat = M4.create(); this.projMat = M4.create(); this.vpMat = M4.create();
 this.lightView = M4.create(); this.lightProj = M4.create(); this.lightVP = M4.create();
 this.camPos = [0, 3, -8]; this.carPos = [0, 0, 0]; this.carFwd = [0, 0, 1]; this.carRight = [-1, 0, 0];
+this.vehicleLamps = new Float32Array(PV.MAX_VEHICLE_LAMPS * 6);
+this.lampCount = this.enclosure = 0;
 this.carAxles = new Float32Array(4);
 this.carAirHeight = 0;
 this.nearPlane = 0.25; this.farPlane = 1900.0;
@@ -3910,13 +3939,15 @@ float lumDiff = 0.0;
 float nPuddleMax = 0.0;
 for (int k = 0; k < 4; k++) {
 vec2 nuv = uv + offs[k] * uTexel * (isCar ? 1.85 : 1.55);
-vec4 ns = texture(uScene, nuv);
+ivec2 size = textureSize(uScene, 0);
+vec4 ns = texelFetch(uScene, clamp(ivec2(nuv * vec2(size)), ivec2(0), size - 1), 0);
 float na = ns.a;
 if (na > 0.615 && na < 0.715) nPuddleMax = 1.0;
 float nz = linearDepth(texture(uDepth, nuv).r);
 bool nCar = (na > 0.72 && na < 0.92);
 if (isCar != nCar) {
-if (min(centerZ, nz) < 30.0) carEdge = max(carEdge, 1.0);
+float dz = abs(centerZ - nz) / max(min(centerZ, nz), 1.0);
+if (min(centerZ, nz) < 30.0) carEdge = max(carEdge, smoothstep(0.012, 0.048, dz));
 } else if (isCar && nCar) {
 float dz = abs(centerZ - nz) / max(centerZ, 1.0);
 carEdge = max(carEdge, smoothstep(0.028, 0.080, dz) * 0.82);
@@ -3929,11 +3960,11 @@ float nLum = dot(ns.rgb, vec3(0.299, 0.587, 0.114));
 lumDiff = max(lumDiff, abs(cLum - nLum));
 }
 }
-float distFade = smoothstep(88.0, 14.0, centerZ);
+float distFade = 1.0 - smoothstep(14.0, 88.0, centerZ);
 float isPuddle = (centerA > 0.615 && centerA < 0.715) ? 1.0 : 0.0;
 float nearPuddle = max(isPuddle, nPuddleMax);
-float depthInk = smoothstep(0.052, 0.15, zMaxDiff) * distFade * (1.0 - nearPuddle * 0.86);
-float creaseInk = smoothstep(0.20, 0.44, lumDiff) * smoothstep(42.0, 8.0, centerZ) * 0.48 * (1.0 - nearPuddle);
+float depthInk = smoothstep(0.052, 0.15, zMaxDiff) * distFade * (1.0 - nearPuddle * 0.96);
+float creaseInk = smoothstep(0.20, 0.44, lumDiff) * (1.0 - smoothstep(8.0, 42.0, centerZ)) * 0.48 * (1.0 - nearPuddle) * smoothstep(0.012,0.035,zMaxDiff);
 worldEdge = max(depthInk * 0.84, creaseInk);
 return vec2(carEdge, worldEdge);
 }
@@ -4024,7 +4055,7 @@ wTot += w;
 }
 col = acc / max(wTot, 0.01);
 }
-vec2 ink = inkAt(vUv, centerS.a, linZ, centerS.rgb);
+vec2 ink = uKuwaharaOn > 0.5 ? inkAt(vUv, centerS.a, linZ, centerS.rgb) : vec2(0.0);
 if (ink.x > 0.01 || ink.y > 0.01) {
 float sprayClean = 1.0 - smoothstep(0.48, 0.84, dot(centerS.rgb, vec3(0.333))) * step(vUv.y, 0.38);
 float inkStrength = max(ink.x * 0.88, ink.y * 0.80) * sprayClean;
@@ -4340,8 +4371,34 @@ gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
 gl.clearColor(0.60, 0.69, 0.78, 0.0);
 gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 }
+prepareVehicleLights(segments, car, tunnel) {
+this.enclosure = tunnel * tunnel * (3 - 2 * tunnel);
+const out = this.vehicleLamps;
+let n = 0;
+for (const seg of segments) {
+if (car.s < seg.sStart - 18 || car.s > seg.sEnd + 18) continue;
+const lamps = seg.surfMode === 0 ? seg.roadLamps : seg.structureLamps;
+if (!lamps) continue;
+for (const lamp of lamps) {
+const dx = lamp[0] - car.pos[0], dy = lamp[1] - car.pos[1] - 0.8, dz = lamp[2] - car.pos[2];
+const d2 = dx*dx + dy*dy + dz*dz;
+if (d2 >= 144 || n >= PV.MAX_VEHICLE_LAMPS) continue;
+const t = Math.min(1, (144 - d2) / 44);
+const fade = t*t*(3 - 2*t);
+const offset = n++ * 6;
+out.set(lamp, offset);
+for (let i = 3; i < 6; i++) out[offset + i] *= fade;
+}
+}
+this.lampCount = n;
+}
 bindSharedPBRUniforms(u, time) {
 const gl = this.gl, L = PV.LIGHT;
+if (u.uLampCount) {
+gl.uniform1f(u.uEnclosure, this.enclosure);
+gl.uniform1i(u.uLampCount, this.lampCount);
+if (this.lampCount) gl.uniform3fv(u['uVehicleLamps[0]'], this.vehicleLamps, 0, this.lampCount * 6);
+}
 if (u.uCamPos) gl.uniform3fv(u.uCamPos, this.camPos);
 if (u.uLightDir) gl.uniform3fv(u.uLightDir, L.dir);
 if (u.uLightColor) gl.uniform3fv(u.uLightColor, L.color);
@@ -4957,11 +5014,15 @@ const ACTIVE_SEGS = 6;
 const ROAD_HALF_W = 5.6;
 const FORD_EDGE = 6;
 const LAKE_REACH = ROAD_HALF_W + 235;
-PV.fordDepth = (seg, s) => {
-if (!seg?.ford) return 0;
-const t = Math.max(0, Math.min(1, Math.min(s - seg.ford.start, seg.ford.end - s) / FORD_EDGE));
-return t * t * (3 - 2 * t);
-};
+function fordBank(ford, s, lat, h) {
+const r = Math.abs(lat);
+if (!ford || r <= 4.6 || r >= 12.6) return h;
+const ramp = t => { t = Math.min(1, Math.max(0,t)); return t*t*(3-2*t); };
+const along = ramp((Math.min(s - ford.start, ford.end - s) + 24) / 18);
+const side = ramp((r - 4.6) / 2.6) * ramp((12.6 - r) / 5.4);
+const high = .53 + .085 * Math.sin(s*.37 + lat);
+return h + (high - h) * along * side;
+}
 const TURN_RAMP = 0.16;
 function bendProgress(t) {
 if (t <= 0) return 0;
@@ -5487,10 +5548,11 @@ float surfH = mudH * 0.36 + macroHollow * 0.30 + mudClod * 0.20 + gravelStones *
 float ditchZone = smoothstep(0.70, 0.86, vAttr.x) * (1.0 - smoothstep(0.90, 1.02, vAttr.x));
 float waterLvl = mix(0.16, 0.39, gWet) + vAttr.y * 0.22 + (puddlePatch - 0.5) * 0.38 + (puddleBreak - 0.5) * 0.28 - ditchZone * 0.08;
 float rutPool = clamp(sin(vAttr.z * 0.22) + 0.15, 0.0, 1.0);
-waterLvl += 0.06 * rutPool * smoothstep(0.28, 1.0, gWet) + 0.20 * ford;
+waterLvl += 0.06 * rutPool * smoothstep(0.28, 1.0, gWet);
 float roadArea = 1.0 - smoothstep(0.82, 0.99, vAttr.x + (edgeFbm - 0.5) * 0.18);
 float waterDepth = (waterLvl - surfH) * roadArea;
 float puddleMask = smoothstep(0.012, 0.056, waterDepth) * (1.0 - smoothstep(0.68, 0.88, gravelStones) * 0.58) * smoothstep(0.14, 0.52, gWet);
+puddleMask *= 1.0 - ford;
 float shallowWater = smoothstep(0.014, 0.15, waterDepth);
 float capillaryRim = smoothstep(-0.15, 0.028, waterDepth) * (1.0 - puddleMask * 0.65) * roadArea * mix(0.22, 1.0, gWet);
 vec3 dryMudTint = vec3(1.02, 0.80, 0.58);
@@ -5709,8 +5771,8 @@ float contact = carContactVisibility(vWorldPos);
 col = applyFog(col * contact, vWorldPos);
 float horizonDissolve = smoothstep(195.0, 480.0, viewDist);
 col = mix(col, uFogColor, horizonDissolve * 0.94);
-float pMaskRoad = smoothstep(0.16, 0.30, puddleMask) * smoothstep(1.06, 0.94, vAttr.x);
-float outAlpha = mix(1.0, 0.62 + clamp(puddleMask, 0.0, 1.0) * 0.09 * contact * contact, pMaskRoad);
+float wetRoad = smoothstep(0.16, 0.30, puddleMask) * (1.0 - smoothstep(0.94, 1.06, vAttr.x));
+float outAlpha = wetRoad > 0.0 ? 0.62 + wetRoad * clamp(puddleMask, 0.0, 1.0) * 0.09 * contact * contact : 1.0;
 fragColor = vec4(col, outAlpha);
 }`);
 this.structProg = PV.createProgram(gl, `#version 300 es
@@ -6020,7 +6082,7 @@ float shoreAmp = smoothstep(0.02, 0.22, shoreDist) * (isRiver > 0.5 ? 0.55 : (1.
 float g1 = sin(dot(wp, vec2(0.073, 0.051)) + uTime * 1.05) * 0.085;
 float g2 = sin(dot(wp, vec2(-0.049, 0.092)) - uTime * 1.32) * 0.062;
 float g3 = sin(dot(wp, vec2(0.118, -0.077)) + uTime * 1.68) * 0.036;
-wH = (g1 + g2 + g3) * shoreAmp * (aCol.b < .1 ? .26 : 1.0);
+wH = (g1 + g2 + g3) * shoreAmp * step(.1, aCol.b);
 p.y += wH;
 }
 vWorldPos = p; vNrm = aNrm; vUv = aUv; vCol = aCol; vWaveH = wH;
@@ -6164,7 +6226,7 @@ vec3 forestCol = mix(vec3(0.014, 0.054, 0.038), vec3(0.055, 0.135, 0.078), waveC
 vec3 envRefl = mix(skyRefl, mtnCol, isMtn * 0.92);
 envRefl = mix(envRefl, forestCol, forestMask * 0.94);
 float shoreDist = isRiver > 0.5 ? (1.0 - abs(vUv.x * 2.0 - 1.0)) : vUv.x;
-float waterDepthM = vCol.b < .1 ? .14 : clamp(pow(max(shoreDist, 0.0), 1.35) * (isRiver > 0.5 ? 7.5 : 16.0), 0.04, 16.0);
+float waterDepthM = vCol.b < .1 ? max(0.0, vCol.r) : clamp(pow(max(shoreDist, 0.0), 1.35) * (isRiver > 0.5 ? 7.5 : 16.0), 0.04, 16.0);
 vec2 refractWp = wp + N.xz * clamp(waterDepthM * 0.26, 0.08, 0.95);
 float sandTone = waterFbm(refractWp * 0.38);
 float cobble = waterNoise(refractWp * 3.2) * 0.55 + waterNoise(refractWp * 8.4 + 2.7) * 0.45;
@@ -6217,6 +6279,10 @@ float farEdgeMist = isRiver > 0.5 ? 0.0 : smoothstep(0.74, 0.99, vUv.x);
 col = mix(col, applyFog(col, vWorldPos), clamp(0.34 + farEdgeMist * 0.62, 0.0, 0.94));
 float coveFade = clamp(vCol.r, 0.0, 1.0) * (isRiver > 0.5 ? 1.0 : (1.0 - smoothstep(0.90, 1.0, vUv.x)));
 float alpha = mix(0.28, 0.97, smoothstep(0.0, 0.22, shoreDist)) * smoothstep(0.0, 0.025, shoreDist) * coveFade;
+if (vCol.b < .1) {
+float shallows = smoothstep(0.004, 0.085, waterDepthM);
+alpha = shallows * (0.32 + 0.22 * smoothstep(0.04,0.22,waterDepthM) + 0.13*fres);
+}
 if (alpha < 0.003) discard;
 fragColor = vec4(col, alpha);
 return;
@@ -6424,7 +6490,7 @@ const crossing = type === 'water_crossing';
 const straight = runway || crossing || (!plannedShape && type === 'straight');
 const segLen = runway ? 360 + 12 * Math.floor(this._rand() * 7)
 : tpl.surfMode === 0 ? ROAD_SEG_LEN : SPECIAL_SEG_LEN;
-const segSamples = Math.max(24, Math.round(segLen / DS));
+const segSamples = Math.max(24, Math.round(segLen / DS)) * (crossing ? 2 : 1);
 const segDS = segLen / segSamples;
 const bends = plannedShape && !straight ? this._planBends(plannedShape, sStart, segLen) : null;
 const jumpS = runway ? sStart + segDS * Math.round(segSamples * (.50 + .14 * this._rand())) : null;
@@ -6600,7 +6666,7 @@ const d = s + segDS / 2 - jumpS, r = Math.abs(d);
 pitch = .074 * (1 - 2 * smoothstep(-7, 7, d)) * (1 - smoothstep(10, 40, r));
 } else if (crossing) {
 const d = s + segDS / 2 - mid, r = Math.abs(d);
-pitch = .045 * Math.sign(d) * smoothstep(18, 26, r) * (1 - smoothstep(29, 62, r));
+pitch = .050 * Math.sign(d) * smoothstep(10, 34, r) * (1 - smoothstep(34, 73, r));
 } else if (elevProfile === 'flat_plain') {
 pitch = elevAmp * 0.35 * Math.sin(u * Math.PI * 2.0) * endFade;
 } else if (elevProfile === 'climb_steep') {
@@ -6617,7 +6683,7 @@ pitch = elevAmp * bell * 0.38;
 }
 pitch = Math.max(-0.165, Math.min(0.165, pitch));
 if (i === 0 || i === segSamples) pitch = 0.0;
-const bank = bends ? curv * 4.8 : (i === 0 || i === segSamples) ? 0.0 : (tpl.bank * sign * curvWave * 0.85);
+const bank = crossing ? 0 : bends ? curv * 4.8 : (i === 0 || i === segSamples) ? 0.0 : (tpl.bank * sign * curvWave * 0.85);
 const fwd = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
 const fl = Math.hypot(fwd[0], fwd[1], fwd[2]) || 1;
 fwd[0]/=fl; fwd[1]/=fl; fwd[2]/=fl;
@@ -6633,6 +6699,7 @@ if (!runway && !crossing) y = Math.max(-35, Math.min(145, y));
 }
 }
 const last = pts[pts.length - 1];
+if (ford) ford.level = pts[segSamples / 2].pos[1] + .205;
 for (let i = 0; i <= segSamples; ++i) {
 pts[i].riseChange = i === 0 || i === segSamples ? 0
 : pts[i + 1].pos[1] - 2 * pts[i].pos[1] + pts[i - 1].pos[1];
@@ -6740,7 +6807,7 @@ return y + bankY + 0.03;
 const u = Math.abs(clampedLat) / ROAD_HALF_W;
 const rut = Math.exp(-Math.pow((u - 0.42) / 0.22, 2)) * 0.06;
 const prof = 0.04 * (1.0 - u * u) - rut - (u > 0.85 ? (u - 0.85) * 0.8 : 0);
-return y + bankY + prof;
+return y + bankY + fordBank(seg.ford, s, clampedLat, prof);
 }
 _clearanceCapY(wx, wz, skipSegId, isWater, currentS) {
 let capY = 1e9;
@@ -6872,6 +6939,7 @@ const latEff = this.mapLat(p, lat);
 const bankY = Math.sin(p.bank) * Math.max(-ROAD_HALF_W, Math.min(ROAD_HALF_W, latEff));
 const sideProf = latEff < 0 ? profL : profR;
 let h = this._evalContinuousHeight(sideProf, latEff, p.s, seg.surfMode, u);
+if (seg.ford) h = fordBank(seg.ford, p.s, latEff, h);
 if (underDeck && Math.abs(latEff) <= ROAD_HALF_W) h = Math.min(h, -0.045);
 if (seg.surfMode === 1 && Math.abs(latEff) <= ROAD_HALF_W + 30.0) {
 const gDrop = Math.min(1.0, Math.min(Math.max(0, u - 0.02) / 0.07, Math.max(0, 0.98 - u) / 0.07));
@@ -6941,7 +7009,7 @@ rIdx.push(a, a + 1, b, a + 1, b + 1, b);
 seg.roadMesh = PV.createMesh(this.gl, { positions: rPos, normals: rNrm, uvs: rUv, colors: rAttr, indices: rIdx });
 }
 seg.structMesh = this._buildSetPieceMesh(seg);
-seg.waterMesh = this._buildWaterMesh(seg);
+seg.waterMesh = this._buildWaterMesh(seg, grid);
 }
 _limitLakeWidth(lake, road) {
 const side = lake.hillMode === 1 ? -1 : 1;
@@ -6970,7 +7038,7 @@ changed = true;
 }
 return changed;
 }
-_buildWaterMesh(seg) {
+_buildWaterMesh(seg, grid) {
 const pts = seg.pts, N = pts.length;
 const tid = seg.themeId || 0;
 if (seg.surfMode === 2) { seg.waterMode = -1; return null; }
@@ -6981,21 +7049,25 @@ let minY = 1e9;
 for (let i = 0; i < N; i++) if (pts[i].pos[1] < minY) minY = pts[i].pos[1];
 if (seg.ford) {
 seg.waterMode = 0;
-const lats = [-20, -12, -7, 0, 7, 12, 20];
-const cols = lats.length;
-for (const p of pts) {
-if (p.s < seg.ford.start - DS || p.s > seg.ford.end + DS) continue;
-const fade = PV.fordDepth(seg, p.s);
+const first = CROSS_LATS.indexOf(-7.2), last = CROSS_LATS.indexOf(7.2);
+const cols = last - first + 1;
+const addWet = (a,b,c) => {
+if (Math.max(col[a*3],col[b*3],col[c*3]) > 0) idx.push(a,b,c);
+};
+for (let i = 0; i < N; i++) {
+const s = pts[i].s;
+if (s < seg.ford.start - 3*DS || s > seg.ford.end + 3*DS) continue;
 const base = pos.length / 3;
-for (let j = 0; j < cols; j++) {
-const lat = lats[j];
-pos.push(p.pos[0] + p.right[0] * lat, minY + .175, p.pos[2] + p.right[2] * lat);
+for (let j = first; j <= last; j++) {
+const [x, y, z] = grid[i][j];
+pos.push(x, seg.ford.level, z);
 nrm.push(0, 1, 0);
-uv.push(.5 + lat / 40, (p.s - seg.ford.start) / (seg.ford.end - seg.ford.start));
-col.push(fade * .63, 1, 0);
-if (base && j) {
-const a = base + j - cols - 1, b = a + cols;
-idx.push(a, a + 1, b, a + 1, b + 1, b);
+uv.push(.5 + CROSS_LATS[j] / 14.4, (s - seg.ford.start) / (seg.ford.end - seg.ford.start));
+col.push(seg.ford.level - y, 1, 0);
+if (base && j > first) {
+const a = base + j - first - cols - 1, b = a + cols;
+addWet(a, a+1, b);
+addWet(a+1, b+1, b);
 }
 }
 }
@@ -7115,6 +7187,9 @@ return PV.createMesh(this.gl, { positions: pos, normals: nrm, uvs: uv, colors: c
 _buildSetPieceMesh(seg) {
 const pts = seg.pts, N = pts.length;
 const pos = [], nrm = [], uv = [], col = [], idx = [];
+seg.structureLamps = [];
+const light = (p, c, power) => seg.structureLamps.push(
+[p[0], p[1], p[2], c[0] * power, c[1] * power, c[2] * power]);
 const addQuad = (p0, p1, p2, p3, c, matId, uVal, endColor = c) => {
 const b = pos.length / 3;
 const ux = p1[0]-p0[0], uy = p1[1]-p0[1], uz = p1[2]-p0[2];
@@ -7425,6 +7500,7 @@ addBeam(ptA(p0, latIn, 1.58, f0), ptA(p0, latIn, 1.58, f1), 0.26, stoneCap, 1);
 addCylinder(ptA(p0, latIn + side * 0.45, 1.62, f0 * 0.25), ptA(p0, latIn + side * 0.45, 2.08, f0 * 0.25), 0.34, 8, stoneCap, 1);
 addCylinder(ptA(p0, latIn + side * 0.45, 2.08, f0 * 0.25), ptA(p0, latIn + side * 0.45, 2.34, f0 * 0.25), 0.16, 6, steelFlange, 0);
 addCylinder(ptA(p0, latIn + side * 0.45, 2.34, f0 * 0.25), ptA(p0, latIn + side * 0.45, 2.66, f0 * 0.25), 0.20, 6, amberLamp, 4);
+light(ptA(p0, latIn + side * 0.45, 2.50, f0 * 0.25), amberLamp, 0.95);
 addCylinder(ptA(p0, latIn + side * 0.45, 2.66, f0 * 0.25), ptA(p0, latIn + side * 0.45, 2.86, f0 * 0.25), 0.28, 6, steelFlange, 0);
 }
 }
@@ -7565,7 +7641,7 @@ p.pos[0] + p.right[0] * lat + p.fwd[0] * fwdOff,
 p.pos[1] + h,
 p.pos[2] + p.right[2] * lat + p.fwd[2] * fwdOff,
 ];
-const addLamp = (point, halfW, halfH, caseDepth, glassDepth, color) => {
+const addLamp = (point, halfW, halfH, caseDepth, glassDepth, color, power) => {
 const ring = (w, h, d) => [
 point(-w, -h, d), point(w, -h, d), point(w, h, d), point(-w, h, d)
 ];
@@ -7581,12 +7657,13 @@ addQuad(rim[k], rim[j], inset[j], inset[k], ribC, 0);
 addQuad(inset[k], inset[j], lens[j], lens[k], color, 4);
 }
 addQuad(lens[0], lens[1], lens[2], lens[3], color, 4);
+light(point(0, 0, caseDepth + glassDepth), color, power);
 };
 const wallLamp = (p, side, height, along, color) => {
 const inner = Math.sqrt((R - 0.34) ** 2 - (height + 0.21) ** 2);
 const mount = Math.sqrt(R * R - (height - 0.21) ** 2) + 0.02;
 addLamp((u, v, d) => ptOff(p, side * (mount - d), height + v, along - side * u),
-0.17, 0.21, mount - inner + 0.025, 0.18, color);
+0.17, 0.21, mount - inner + 0.025, 0.18, color, color === greenExit ? 0.09 : 0.36);
 };
 const mStart = tStart + 2, mEnd = tEnd - 2;
 const mLats = [-52.0, -34.0, -20.0, -11.5, -5.0, 0.0, 5.0, 11.5, 20.0, 34.0, 52.0];
@@ -7697,12 +7774,13 @@ addQuad(ptZ(p0, c0*rIn, s0*hIn,   halfZ), ptZ(p0, c0*rOut, s0*hOut,  halfZ), ptZ
 }
 if (i >= FIRST_LAMP && (i - FIRST_LAMP) % LAMP_STRIDE === 0) {
 addLamp((u, v, d) => ptOff(p0, u, H - 0.28 - d, -v),
-0.95, 0.24, 0.18, 0.22, lampC);
+0.95, 0.24, 0.18, 0.22, lampC, 1.0);
 if (i % 6 === 1) {
 const pendant = drop => ptAt(pts[i - 1], 1.45, H - drop);
 addCylinder(pendant(0.30), pendant(0.82), 0.04, 6, ribC, 0);
 addCylinder(pendant(0.82), pendant(0.98), 0.36, 10, ribC, 0);
 addCylinder(pendant(0.98), pendant(1.18), 0.26, 10, lampC, 4, true);
+light(pendant(1.08), lampC, 0.32);
 }
 for (const side of [-1, 1]) wallLamp(p0, side, 1.51, 0.75, amberC);
 }
@@ -7718,7 +7796,7 @@ wallLamp(p0, -1, 2.12, 0, greenExit);
 const sign = pts[i - 1];
 addBeam(ptAt(sign, -1.35, H - 0.10), ptAt(sign, -1.35, H - 0.58), 0.04, ribC, 0);
 addLamp((u, v, d) => ptOff(sign, u - 1.35, H - 0.73 + v, 0.08 - d),
-0.46, 0.17, 0.16, 0.06, greenExit);
+0.46, 0.17, 0.16, 0.06, greenExit, 0.12);
 }
 }
 const buildPortal = (pPortal, dirSign) => {
@@ -7833,7 +7911,7 @@ for (const side of [-1, 1]) {
 const lx = side * (R + 1.85);
 const ly = H * 0.78;
 addLamp((u, v, d) => ptOff(pPortal, lx - dirSign * u, ly + v, dirSign * (0.52 + d)),
-0.24, 0.38, 0.19, 0.095, [4.2, 2.85, 0.95]);
+0.24, 0.38, 0.19, 0.095, [4.2, 2.85, 0.95], 1.0);
 }
 };
 buildPortal(pts[tStart], -1);
@@ -7925,6 +8003,7 @@ const profL = sp.seg.leftStart + (sp.seg.leftEnd - sp.seg.leftStart) * sm;
 const profR = sp.seg.rightStart + (sp.seg.rightEnd - sp.seg.rightStart) * sm;
 const sideProf = latEff < 0 ? profL : profR;
 let h = this._evalContinuousHeight(sideProf, latEff, s, sp.seg.surfMode, u);
+if (sp.seg.ford) h = fordBank(sp.seg.ford, s, latEff, h);
 if (sp.seg.surfMode === 1 && Math.abs(latEff) <= ROAD_HALF_W + 30.0) {
 const gDrop = Math.min(1.0, Math.min(Math.max(0, u - 0.02) / 0.07, Math.max(0, 0.98 - u) / 0.07));
 const gSm = gDrop * gDrop * (3.0 - 2.0 * gDrop);
@@ -8757,6 +8836,7 @@ makeCurvedTube([[3.42, 0.10, 1.75], [3.42, 0.60, 1.75], [3.42, 1.08, 1.75]], 0.3
 ];
 return mergeParts(parts);
 }
+const startPods = [-3.6, -1.2, 1.2, 3.6];
 function buildRallyArchGeo() {
 const concrete = [0.22, 0.24, 0.25], steel = [0.14, 0.17, 0.20], steelLight = [0.36, 0.40, 0.44];
 const yellow = [0.92, 0.68, 0.12], teal = [0.08, 0.56, 0.58], white = [0.92, 0.94, 0.96], crimson = [0.86, 0.18, 0.14], navy = [0.10, 0.14, 0.20];
@@ -8807,7 +8887,7 @@ parts.push(makeBoxPart(gx, h + 0.47, 0.26, 0.06, 0.94, 0.06, steelLight));
 parts.push(makeCurvedTube([[gx, h, 0.26], [gx + 0.72, h + 0.47, 0.26], [gx + 1.45, h + 0.94, 0.26]], 0.036, 0.036, 4, steelLight));
 parts.push(makeCurvedTube([[gx, h + 0.94, 0.26], [gx + 0.72, h + 0.47, 0.26], [gx + 1.45, h, 0.26]], 0.036, 0.036, 4, steelLight));
 }
-for (const lx of [-3.6, -1.2, 1.2, 3.6]) {
+for (const lx of startPods) {
 parts.push(makeBoxPart(lx, h - 0.16, 0, 0.76, 0.18, 0.26, steel));
 parts.push(makeBoxPart(lx, h - 0.24, 0, 0.62, 0.12, 0.30, startGreen));
 }
@@ -9813,6 +9893,17 @@ const RW = PV.TRACK_CFG.ROAD_HALF_W;
 let lastKey = -1;
 for (let si = 0; si < track.segments.length; si++) {
 const seg = track.segments[si];
+seg.roadLamps = [];
+const addLamp = (mesh, idx, x, y, z, scale, yaw) => {
+const count = push(mesh, idx, x, y, z, scale, yaw, 1.0, 0, 1.0);
+if (count === idx) return idx;
+const lens = (dx, height, r, g, b) => seg.roadLamps.push([
+x + Math.cos(yaw) * dx * scale, y + height * scale, z - Math.sin(yaw) * dx * scale, r, g, b]);
+if (mesh === this.lamps) lens(0.88, 4.20, 3.3, 2.35, 0.94);
+else if (mesh === this.stoneLanterns) lens(0, 2.02, 2.1, 1.39, 0.50);
+else for (const dx of startPods) lens(dx, 5.51, 0.05, 0.40, 0.30);
+return count;
+};
 const isNear3D = (mask & (1 << si)) !== 0;
 const s0 = seg.sStart, s1 = seg.sEnd, segLen = Math.max(60.0, s1 - s0), seedBase = seg.id * 1000;
 const isBridge = seg.surfMode === 1;
@@ -10052,7 +10143,7 @@ if (isVillage) {
 const llat = cabSide * (RW + 1.55);
 const lx = sp.pos[0] + sp.right[0] * llat, lz = sp.pos[2] + sp.right[2] * llat;
 const ly = track.sampleGroundY(cs, llat) - 0.08;
-cLamp = push(this.lamps, cLamp, lx, ly, lz, 1.0, sp.yaw + (cabSide > 0 ? Math.PI : 0), 1.0, 0, 1.0);
+cLamp = addLamp(this.lamps, cLamp, lx, ly, lz, 1.0, sp.yaw + (cabSide > 0 ? Math.PI : 0));
 if (ci === 0) {
 const ts = Math.min(s1 - 8, cs + 14);
 const tsp = track.sampleAtS(ts);
@@ -10156,7 +10247,7 @@ const llat = side * (RW + 1.85 + hash(seedBase + sJit * 5.1 + side) * 2.15);
 const effL = track.mapLat ? track.mapLat(sp, llat) : llat;
 const lx = sp.pos[0] + sp.right[0] * effL, lz = sp.pos[2] + sp.right[2] * effL;
 const ly = track.sampleGroundY(sJit, llat) - 0.08;
-cSLant = push(this.stoneLanterns, cSLant, lx, ly, lz, 0.92 + hl * 0.18, sp.yaw + (hl - 0.5) * 0.55, 1.0, 0, 1.0);
+cSLant = addLamp(this.stoneLanterns, cSLant, lx, ly, lz, 0.92 + hl * 0.18, sp.yaw + (hl - 0.5) * 0.55);
 cAO = push(this.contactAO, cAO, lx, ly + 0.08, lz, 1.1, 0, 0.44, 0, 0);
 lantCount++;
 }
@@ -10224,7 +10315,7 @@ if (seg.id > 0 && seg.id % 2 === 1) {
 const as = s0 + Math.min(36, segLen * 0.16);
 const sp = track.sampleAtS(as);
 if (sp) {
-cArch = push(this.arches, cArch, sp.pos[0], sp.pos[1] - 0.08, sp.pos[2], 1.0, sp.yaw, 1.0, 0, 1.0);
+cArch = addLamp(this.arches, cArch, sp.pos[0], sp.pos[1] - 0.08, sp.pos[2], 1.0, sp.yaw);
 for (const fs of [-1, 1]) {
 const fsp = track.sampleAtS(Math.max(s0 + 4, as - 14));
 if (fsp) {
@@ -12437,7 +12528,8 @@ in vec3 vWorldPos;
 in vec3 vLocalPos;
 in vec3 vNrm;
 in vec2 vUv;
-in float vMatId;${PV.PBR_GLSL}out vec4 fragColor;
+in float vMatId;${PV.PBR_GLSL}
+${PV.VEHICLE_LIGHT_GLSL}out vec4 fragColor;
 void main() {
 int mid = int(vMatId + 0.5);
 vec3 N = normalize(vNrm);
@@ -12514,6 +12606,7 @@ vec3 col = evalPBR(vWorldPos, N, V, albedo, rough, metal, 0.95, clearcoat, 0.86)
 float ambLum = clamp(dot(uLightColor, vec3(0.30, 0.55, 0.15)), 0.35, 1.35);
 float cabinFill = 0.24 + 0.28 * max(N.y * 0.5 + 0.5, 0.0) + 0.18 * max(dot(N, V), 0.0);
 col += albedo * vec3(0.38, 0.44, 0.52) * cabinFill * mix(0.42, 1.05, clamp(ambLum, 0.0, 1.0));
+col = vehicleLighting(col, vWorldPos, N, V, albedo, rough, metal, clearcoat, mid >= 19 ? 0.12 : 0.42);
 col += emissive;
 fragColor = vec4(col, outAlpha);
 }`);
@@ -13054,6 +13147,38 @@ for (let i = 1; i < a.length; i++) face([a[i-1], a[i], b[i], b[i-1]], mat, axis)
 };
 return { mesh, face, strip };
 }
+function smoothPanels({ positions: p, normals: n, attrs, indices }) {
+const clusters = new Map();
+const crease = Math.cos(42 * Math.PI / 180);
+for (let corner = 0; corner < indices.length; corner++) {
+const base = corner - corner % 3;
+const i = 3 * indices[corner];
+if (attrs[i] !== 0 && attrs[i] !== 1) continue;
+const j = 3 * indices[base + (corner + 1) % 3];
+const k = 3 * indices[base + (corner + 2) % 3];
+const ax=p[j]-p[i], ay=p[j+1]-p[i+1], az=p[j+2]-p[i+2];
+const bx=p[k]-p[i], by=p[k+1]-p[i+1], bz=p[k+2]-p[i+2];
+const angle = Math.atan2(Math.hypot(ay*bz-az*by, az*bx-ax*bz, ax*by-ay*bx), ax*bx+ay*by+az*bz);
+const key = [attrs[i], Math.round(p[i]*1e5), Math.round(p[i+1]*1e5), Math.round(p[i+2]*1e5)].join(',');
+let groups = clusters.get(key);
+if (!groups) clusters.set(key, groups = []);
+let g = groups.find(v => v.nx*n[i] + v.ny*n[i+1] + v.nz*n[i+2] >= crease);
+if (!g) {
+g = { nx:n[i], ny:n[i+1], nz:n[i+2], x:0, y:0, z:0, corners:[] };
+groups.push(g);
+}
+g.x += n[i]*angle; g.y += n[i+1]*angle; g.z += n[i+2]*angle;
+g.corners.push(i);
+}
+for (const groups of clusters.values()) for (const g of groups) {
+if (g.corners.length < 2) continue;
+const length = Math.hypot(g.x,g.y,g.z);
+if (length < 1e-8) continue;
+for (const i of g.corners) {
+n[i] = g.x/length; n[i+1] = g.y/length; n[i+2] = g.z/length;
+}
+}
+}
 const lerpPoint = (a,b,t) => a.map((x,i) => x + (b[i]-x)*t);
 const sat = t => Math.max(0, Math.min(1, t));
 function cutPanel(poly, axis, bound, sign) {
@@ -13419,6 +13544,7 @@ const axis = i===0 || i===1 ? 2 : i===2 || i===3 ? side : i===6 ? -side : -2;
 shape.face([lip[i],lip[j],cap[j],cap[i]],i>=4?2:0,axis);
 }
 }
+for (const panel of [shape, canopy, lid, glass]) smoothPanels(panel.mesh);
 parts.push(canopy.mesh);
 interior.push(cabinLining(canopy.mesh), lining.mesh);
 addRaceTrim(parts,shape,s,model,wing,exhaust,nose,tail,lid);
@@ -13875,6 +14001,9 @@ if (nyDir > 0) idx.push(base, base+1, base+2); else idx.push(base, base+2, base+
 pushCap(rings[0], 0.01, 1);
 pushCap(rings[rings.length - 1], -0.01, -1);
 const shell = { positions: pos, normals: nrm, uvs: uv, attrs, indices: idx };
+smoothPanels(shell);
+smoothPanels(panel);
+smoothPanels({ positions: gPos, normals: gNrm, attrs: gAttrs, indices: gIdx });
 chaseInteriorParts.push(cabinLining(shell));
 const parts = [shell];
 parts.push(
@@ -14113,6 +14242,8 @@ else idx.push(center,ring+i,ring+i+1);
 return { positions: pos, normals: nrm, uvs: uv, colors: attrs, indices: idx };
 }
 const GEAR_TORQUE = [0, 1.14, 1.02, 0.90, 0.79, 0.69, 0.60];
+const MANUAL_MIN_KMH = [0, 0, 20, 35, 50, 70, 90];
+const CLUTCH_OPEN = 0.05, SELECT_GEAR = 0.10, CLUTCH_BITE = 0.13;
 PV.CAR_SPECS = [
 { name: 'RALLY 22',     no: 22, ps: 360,   dry: 1,    wet: 1,    paint: 0, wing: 0, wide: 0, exhaust: 0 },
 { name: 'APEX GT',      no: 22, ps: 388.8, dry: 1.03, wet: 0.80, paint: 1, wing: 1, wide: 0, exhaust: 0 },
@@ -14141,6 +14272,7 @@ const bodyKits = [
 ];
 PV.RallyCar = class RallyCar {
 fitParts(model, tires, engine, exhaust = 0, gearbox = 0, wing = 0, wide = 0) {
+const changedRatio = this.setup && this.setup.gearbox !== gearbox;
 const body = PV.CAR_SPECS[model], tire = compounds[tires], motor = engines[engine];
 const pipe = exhausts[exhaust], stock = exhausts[body.exhaust];
 const aero = wings[wing], kit = bodyKits[wide], ratios = PV.GEARBOXES[gearbox];
@@ -14163,6 +14295,7 @@ dry, wet: body.wet * tire[1], highGrip: dry * (1 + downforce),
 mass: kit.mass, inertia: 1480 * massRatio * (1 + 0.035 * wide),
 downforce, drag, dragAccel: drag / massRatio,
 };
+if (changedRatio) this.resetGearbox();
 }
 constructor(gl, textures) {
 this.fitParts(0, 0, 0);
@@ -14286,7 +14419,8 @@ uniform vec3 uStripe;
 uniform int uBody;
 uniform int uTire;
 uniform vec2 uWheelTurn;
-uniform float uWorkshop;${PV.PBR_GLSL}out vec4 fragColor;
+uniform float uWorkshop;${PV.PBR_GLSL}
+${PV.VEHICLE_LIGHT_GLSL}out vec4 fragColor;
 vec3 racePlate(vec2 uv) {
 vec2 p = clamp(uv, vec2(0.006), vec2(0.994));
 p.y = (float(uBody - 3) + p.y) * 0.25;
@@ -14576,7 +14710,7 @@ float beadGlint = pow(ndh, 84.0) * clearcoat * 0.72 + pow(ndh, 18.0) * clearcoat
 col += vec3(0.90, 0.96, 1.0) * (specBand + beadGlint) * shadowVal * (1.0 - 0.70 * uWorkshop);
 col = mix(col, min(col, albedo * 1.15 + 0.25), uWorkshop * 0.8);
 }
-float outAlpha = 1.0;
+float outAlpha = 0.82;
 if (mid == 1) {
 float fres = 0.18 + 0.68 * pow(1.0 - max(dot(N, V), 0.0), 2.6);
 vec3 H = normalize(uLightDir + V);
@@ -14595,6 +14729,7 @@ outAlpha = 0.98;
 }
 }
 }
+col = vehicleLighting(col, vWorldPos, N, V, albedo, rough, metal, clearcoat, 1.0);
 col += emissive;
 col = applyFog(col, vWorldPos);
 fragColor = vec4(col, outAlpha);
@@ -14669,7 +14804,7 @@ this.frontHeat = this.rearHeat = 0;
 this.pos = [0, 0, 0]; this.altitude = 0; this.yaw = 0; this.pitch = 0; this.bank = 0;
 this.fwd = [0, 0, 1]; this.right = [-1, 0, 0];
 this.boostDepleted = this.boosting = false;
-this.manualGear = PV.autoGear(this);
+this.resetGearbox();
 this.hoodLift = 0;
 this.wiperPhase = 0;
 this.gameMode = this.gameMode || 'stage';
@@ -14680,6 +14815,7 @@ this.checkpointEvent = false; this.roadCurv = 0; this._driftGrace = 0;
 this.checkpoints = 0; this.nextCheckpointS = 400.0;
 this.airborne = false;
 this.airHeight = this.verticalSpeed = this.landingImpact = this.landingAge = this.fordDepth = 0;
+this.fordLevel = null;
 this._surfaceSeg = null;
 this._surfaceStep = this._pitchRate = this.crestG = 0;
 this.inPuddle = false; this.puddleIntensity = 0.0; this.roadWetness = 0;
@@ -14688,15 +14824,67 @@ this.prevThrottle = this.reversePedal = 0.0; this.backfireEvent = false;
 this.perfectDriftEvent = false; this.checkpointWarned = false;
 }
 setManual(enabled) {
-if (enabled && !this.manual) this.manualGear = PV.autoGear(this);
 this.manual = enabled;
 }
+resetGearbox() {
+this.gear = 1;
+while (this.gear < 6 && PV.shaftRPM(this, this.gear) > 6500) this.gear++;
+this.shiftTarget = 0;
+this.shiftElapsed = 1;
+this.shiftLoad = 0;
+}
+_engage(gear) {
+this.shiftFromRPM = PV.engineRPM(this, this.gear);
+this.gear = gear;
+this.shiftElapsed = 0;
+}
 shift(delta) {
-if (!this.manual || this.showroom || this.reversing) return;
-const next = this.manualGear + delta;
-if (next < 1 || next > 6) return;
-this.manualGear = next;
+if (!this.manual || this.showroom || this.reversing || this.shiftTarget || this.shiftElapsed < PV.SHIFT_TIME) return;
+const next = this.gear + delta;
+if (Math.abs(delta) !== 1 || next < 1 || next > 6) return;
+if (delta > 0 && this.vLong < MANUAL_MIN_KMH[next] * PV.getGearbox(this).speed / 3.6) return;
+this.shiftFromRPM = PV.engineRPM(this, this.gear);
+this.shiftTarget = next;
+this.shiftDuration = delta > 0 ? 0.30 : 0.24;
+this.shiftElapsed = 0;
 this.autoDemo = false;
+}
+get clutch() {
+const t = this.shiftElapsed;
+const fraction = this.shiftTarget
+? sat(1 - t / CLUTCH_OPEN) + sat((t - CLUTCH_BITE) / (this.shiftDuration - CLUTCH_BITE))
+: sat((t / PV.SHIFT_TIME - 0.24) / 0.76);
+return fraction * fraction * (3 - 2 * fraction);
+}
+_updateGearbox(dt, throttle, reverse) {
+this.shiftElapsed = Math.min(1, this.shiftElapsed + dt);
+if (reverse) {
+this.gear = 1;
+this.shiftTarget = 0;
+this.shiftElapsed = 1;
+this.shiftLoad = 0;
+return;
+}
+if (this.shiftTarget) {
+if (this.shiftElapsed >= SELECT_GEAR) this.gear = this.shiftTarget;
+if (this.shiftElapsed >= this.shiftDuration) this.shiftTarget = 0;
+return;
+}
+if (this.manual && !this.autoDemo && !this.showroom) return;
+this.shiftLoad = Math.max(throttle, this.shiftLoad - dt * 1.45);
+if (this.airborne) return;
+if (this.vLong < 1 && this.gear > 1) {
+this._engage(1);
+return;
+}
+if (this.shiftElapsed < 0.32) return;
+const upRPM = this.boosting ? (this.gear < 5 ? 7250 : 6800) : 3200 + 3600 * this.shiftLoad;
+const rpm = PV.shaftRPM(this, this.gear);
+if (this.gear > 1 && PV.shaftRPM(this, this.gear - 1) < upRPM - 1150) {
+this._engage(this.gear - 1);
+} else if (this.gear < 6 && rpm >= upRPM && !this.isBraking && (throttle > 0.05 || rpm >= 7000)) {
+this._engage(this.gear + 1);
+}
 }
 step(dt, input, track) {
 const clampedDt = Math.min(0.05, Math.max(0.001, dt));
@@ -14709,11 +14897,11 @@ this.perfectDriftEvent = false;
 if (!Number.isFinite(this.vLong) || Math.abs(this.speed - Math.hypot(this.vLong, this.vLat || 0)) > 2.5) {
 this.vLong = Math.max(0, this.speed || 0);
 this.vLat = 0.0;
+this.resetGearbox();
 }
 if (!Number.isFinite(this.headingErr)) this.headingErr = 0.0;
 this.impactShake = Math.max(0, (this.impactShake || 0) - clampedDt * 3.8);
 const userActive = Math.abs(input.steer) > 0.05 || input.throttle > 0.05 || input.brake > 0.05 || input.handbrake || input.boost;
-if (this.autoDemo) this.manualGear = PV.autoGear(this);
 if (userActive) this.autoDemo = false;
 let throttle = input.throttle, brake = input.brake, steer = input.steer, handbrake = input.handbrake, wantBoost = input.boost;
 const lookStep = Math.max(5.0, Math.abs(this.vLong) * 0.28);
@@ -14736,7 +14924,9 @@ const vergeThreshold = PV.TRACK_CFG.ROAD_HALF_W - 0.95;
 const onShoulder = Math.abs(this.lat) > vergeThreshold;
 this.onVerge = onShoulder;
 const tunnel = sp.seg?.surfMode === 2 ? track.tunnelFactor(this.s, sp.seg) : 0;
-const ford = this.fordDepth = PV.fordDepth(sp.seg, this.s);
+const waterY = sp.seg?.ford?.level;
+const ford = this.fordDepth = waterY == null ? 0 : sat((waterY - track.sampleRoadSurfaceY(this.s, this.lat)) / .18);
+this.fordLevel = ford > 0 ? waterY : null;
 const rain = PV.rainFraction() * (1 - tunnel);
 const wet = Math.max(ford, PV.LIGHT.wetness * (1 - 0.8 * tunnel));
 this.roadWetness = wet;
@@ -14760,6 +14950,7 @@ this.surfaceType = this.inPuddle ? 'water' : (onShoulder ? 'mud' : (isTarmac ? '
 if (this.showroom) {
 const prevLatSpeed = this.vLat;
 const spNow = this._followShowroomRoad(clampedDt, track, sp, surfaceGrip);
+this._updateGearbox(clampedDt, this.prevThrottle, this.reversing);
 if (spNow) this._groundChassis(clampedDt, track, spNow, onShoulder, prevLatSpeed);
 return;
 }
@@ -14795,7 +14986,6 @@ this.reverseHold += clampedDt;
 this.reverseHold = 0;
 }
 const reverse = this.vLong < 0 || this.reverseHold >= 0.22;
-if (reverse) this.manualGear = 1;
 const reversePedal = reverse && wantsReverse ? brake : 0;
 this.reversePedal = reversePedal;
 throttle *= 1 - brake;
@@ -14835,11 +15025,15 @@ this.boost = Math.min(100.0, this.boost + 1.8 * clampedDt);
 }
 }
 }
-const liftOff = Math.max(0.0, (this.prevThrottleSmooth || 0) - throttle);
-this.prevThrottleSmooth = (this.prevThrottleSmooth || 0) + (throttle - (this.prevThrottleSmooth || 0)) * Math.min(1, clampedDt * 5.0);
+this._updateGearbox(clampedDt, throttle, reverse);
+const clutch = this.clutch;
+const manualCoupling = this.shiftTarget ? clutch : 1;
+const wheelLoad = throttle * manualCoupling;
+const liftOff = Math.max(0.0, this.prevThrottleSmooth - wheelLoad);
+this.prevThrottleSmooth += (wheelLoad - this.prevThrottleSmooth) * Math.min(1, clampedDt * 5.0);
 const crestUnload = Math.max(0.0, -this.crestG * 0.34);
 const targetShift = Math.max(-1.0, Math.min(1.0,
-brake * 1.25 + (handbrake ? 0.45 : 0.0) + liftOff * 0.65 - throttle * 0.90 - Math.sin(sp.pitch || 0) * 0.85
+brake * 1.25 + (handbrake ? 0.45 : 0.0) + liftOff * 0.65 - wheelLoad * 0.90 - Math.sin(sp.pitch || 0) * 0.85
 ));
 this.weightShift += (targetShift - this.weightShift) * Math.min(1, clampedDt * 8.2);
 const mass = this.setup.mass;
@@ -14866,7 +15060,11 @@ const maxSteer = lock + (Math.min(lock, gripLock) - lock) * gripAssist;
 const curSlip = Math.atan2(this.vLat, Math.max(4.0, Math.abs(this.vLong)));
 const assistBlend = Math.max(0, Math.min(1, (Math.abs(curSlip) - 0.04) / 0.08));
 const casterAssist = this.autoDemo || this.vLong < 8 ? 0 : this.driftBlend * assistBlend * Math.max(-0.24, Math.min(0.24, -curSlip * 0.42));
-const delta = -this.steerInput * maxSteer + casterAssist * (1.0 - Math.min(0.55, Math.abs(this.steerInput) * 0.55));
+const ramp = sat((this.vLong * 3.6 - 20) / 2);
+const turnScale = 1 - .5 * ramp*ramp*(3 - 2*ramp) * gripAssist;
+const driftRate = !this.autoDemo && !reverse ? 1 + this.driftBlend : 1;
+const requested = -this.steerInput * maxSteer + casterAssist * (1.0 - Math.min(0.55, Math.abs(this.steerInput) * 0.55));
+const delta = turnScale === 1 ? requested : Math.atan(Math.tan(requested) * turnScale);
 this.frontSteer = delta;
 this.steeringWheel = this.autoDemo ? this.steerInput * 1.65 : -2.1 * Math.tanh(delta * 5.5);
 const cosD = Math.cos(delta), sinD = Math.sin(delta);
@@ -14880,7 +15078,7 @@ const pacejka = (a, B, C) => Math.sin(C * Math.atan(B * a));
 const muF = surfaceGrip * (brake > 0.7 && Math.abs(this.vLong) > 16 ? 0.90 : 1.02);
 const isCounterSteer = this.vLong > 8 && Math.abs(curSlip) > 0.10 && (this.steerInput * curSlip > 0.02);
 this.counterSteerActive = isCounterSteer;
-const rearMod = handbrake ? 0.25 : (isCounterSteer ? 1.06 : (1.0 - throttle * 0.14 - Math.max(0, this.weightShift) * 0.16));
+const rearMod = handbrake ? 0.25 : (isCounterSteer ? 1.06 : (1.0 - wheelLoad * 0.14 - Math.max(0, this.weightShift) * 0.16));
 const muR = Math.max(0.20, surfaceGrip * rearMod);
 const bite = this.autoDemo ? 1 : (handbrake ? 1.16 : 1.43);
 const FyF = -loadF * muF * pacejka(alphaF, paceB, paceC) * lowSpdBlend * bite;
@@ -14890,26 +15088,26 @@ this.understeer += (Math.max(0, Math.min(1, (Math.abs(alphaF) - peakAlpha) / 0.3
 const gearbox = PV.getGearbox(this);
 let maxSpeed = this.boosting ? this.setup.boostLimit : Math.max(this.setup.baseLimit, this.vLong - 12.0 * clampedDt);
 const lowSpeed = Math.max(0.0, 1.0 - Math.abs(this.vLong) / (40.0 * gearbox.speed));
-const torqueCurve = 1.0 + 0.36 * lowSpeed;
 const drive = this.setup.peakDrive + (this.setup.drive - this.setup.peakDrive) * lowSpeed;
-const power = (this.boosting ? 25.5 * this.setup.boost : 19.2 * drive) * gearbox.drive;
-const manual = this.manual && !this.autoDemo && !this.showroom;
-const gear = manual ? this.manualGear : PV.autoGear(this);
+const power = (this.boosting ? 18.5 * this.setup.boost : 11.5 * drive) * gearbox.drive;
+const gear = this.gear;
 let gearDrive = reverse ? 1 : GEAR_TORQUE[gear];
-if (manual && !reverse) {
+if (!reverse) {
 const limit = PV.gearLimit(this, gear);
 const ratio = this.vLong / limit;
-if (gear > 1) gearDrive *= 0.26 + 0.74 * Math.min(1, ratio / 0.62);
-maxSpeed = Math.min(maxSpeed, Math.max(limit, this.vLong - 6 * clampedDt));
+const band = gear === 1 ? 1 : 0.15 + 0.85 * sat(ratio / 0.62);
+gearDrive *= band * (1 - 0.10 * sat((ratio - 0.80) / 0.20));
+gearDrive *= clutch;
+if (manualCoupling > 0) maxSpeed = Math.min(maxSpeed, Math.max(limit, this.vLong - 6 * manualCoupling * clampedDt));
 }
-const driveAccel = throttle * power * torqueCurve * gearDrive * (0.68 + 0.32 * surfaceGrip);
+const driveAccel = throttle * power * gearDrive * (0.68 + 0.32 * surfaceGrip);
 const service = this.airborne ? 0 : brake * 26.5 * (0.55 + 0.45 * surfaceGrip);
 const rearLock = handbrake && !this.airborne ? 5.8 * (0.5 + 0.5 * surfaceGrip) : 0;
 const brakeAccel = service + rearLock;
 this._updateBrakes(clampedDt, this.vLong,
 reverse ? (reversePedal ? 0 : 16 * input.throttle) : service,
 reverse ? (handbrake ? 12 : 0) : rearLock);
-const engineBrake = (throttle < 0.08 && this.vLong > 1.5) ? (1.35 + this.vLong * 0.028) : 0.0;
+const engineBrake = (throttle < 0.08 && this.vLong > 1.5) ? (1.35 + this.vLong * 0.028) * manualCoupling : 0.0;
 const rollDrag = 0.48 + (onShoulder ? 4.4 : 0.0) + 3.0 * this.puddleIntensity;
 const aeroDrag = 0.0022 * this.vLong * Math.abs(this.vLong) * this.setup.dragAccel;
 const gradeForce = GRAVITY * Math.sin(sp.pitch || 0) * 0.72;
@@ -14919,7 +15117,7 @@ const hydroTug = Math.sin(this.s * 0.75) * 1.45 * this.puddleIntensity * lowSpdB
 const vergeTug = onShoulder ? Math.sign(this.lat) * 1.25 * lowSpdBlend : 0.0;
 const aLat = (FyF * cosD + FyR) / mass + this.vLong * this.yawRate + hydroTug + vergeTug;
 const yawDamp = -this.yawRate * (1.05 + (isCounterSteer ? 0.75 : 0.0)) * Iz;
-const yawAccel = (-FyF * Lf * cosD + FyR * Lr + yawDamp) / Iz;
+const yawAccel = ((-FyF * Lf * cosD + FyR * Lr) * driftRate * turnScale + yawDamp) / Iz;
 if (this.airborne) {
 this.vLong = Math.max(0, this.vLong - aeroDrag * clampedDt);
 this.yawRate = 0;
@@ -14933,11 +15131,13 @@ this.vLong = Math.max(0, Math.min(maxSpeed, this.vLong + aLong * clampedDt));
 }
 const prevLatSpeed = this.vLat;
 const dynamic = reverse || this.airborne ? 0 : Math.min(1, Math.max(0, (this.vLong - 5) / 7));
-this.yawRate = Math.max(-3.2, Math.min(3.2, this.yawRate + dynamic * yawAccel * clampedDt));
+const yawLimit = 3.2 * driftRate;
+this.yawRate = Math.max(-yawLimit, Math.min(yawLimit, this.yawRate + dynamic * yawAccel * clampedDt));
 this.vLat = Math.max(-18, Math.min(18, this.vLat + dynamic * aLat * clampedDt));
 const support = 1 - dynamic + dynamic * gripAssist;
 if (support > 0 && !this.airborne) {
-const rollingYaw = Math.max(-1.25, Math.min(1.25, this.vLong * Math.tan(delta) / effectiveBase));
+const maxYaw = 1.25 * turnScale;
+const rollingYaw = driftRate * Math.max(-maxYaw, Math.min(maxYaw, this.vLong * Math.tan(delta) / effectiveBase));
 const follow = 1 - Math.exp(-24 * support * clampedDt);
 this.yawRate += (rollingYaw - this.yawRate) * follow;
 const dv = (-Lr * rollingYaw - this.vLat) * follow;
@@ -15457,7 +15657,6 @@ const LEAF_PALS = [
 [new Float32Array([0.98, 0.72, 0.82]), new Float32Array([0.94, 0.56, 0.70])],
 ];
 const SPLASH_WHEELS = [0, 3, 2, 3, 1, 2, 3, 2];
-const FALLBACK_FWD = new Float32Array([0, 0, 1]);
 PV.RainFX = class RainFX {
 constructor(gl, textures) {
 this.gl = gl;
@@ -15489,8 +15688,8 @@ this.splashMesh = PV.createInstancedMesh(gl, quad, MAX_SPLASH);
 this.mistMesh   = PV.createInstancedMesh(gl, quad, MAX_MIST);
 this.rippleMesh = PV.createInstancedMesh(gl, groundQuad, MAX_RIPPLE);
 this.mudMesh    = PV.createInstancedMesh(gl, quad, MAX_MUD);
-this.nearRainVao = this._buildRainLayer(MAX_RAIN_NEAR, 10.0, 9.0);
-this.midRainVao  = this._buildRainLayer(MAX_RAIN_MID,  30.0, 14.0);
+this.nearRainVao = this._buildRainLayer(MAX_RAIN_NEAR, 14.0, 11.5);
+this.midRainVao  = this._buildRainLayer(MAX_RAIN_MID,  34.0, 17.0);
 this.farRainVao  = this._buildRainLayer(MAX_RAIN_FAR,  62.0, 24.0);
 this.leafVao     = this._buildRainLayer(180, 34.0, 13.0);
 this._initShaders();
@@ -15643,7 +15842,7 @@ layout(location=1) in vec2 aCorner;
 uniform mat4 uViewProj;
 uniform vec3 uCamPos;
 uniform vec3 uCamRight;
-uniform vec3 uCarFwd;
+uniform vec2 uRainOrigin;
 uniform float uSpeedNorm;
 uniform float uTime;
 uniform float uBoxW;
@@ -15657,14 +15856,16 @@ void main() {
 vec3 p = aSeed;
 float hw = uBoxW * 0.5;
 float spd = clamp(uSpeedNorm, 0.0, 1.5);
-vec3 advect = vec3(-2.6, -uSpeed, 0.0) - uCarFwd * (4.5 + spd * 32.0);
-p.x = mod(p.x + advect.x * uTime + hw, uBoxW) - hw;
-p.y = mod(p.y + advect.y * uTime, uBoxH) - 1.5;
-p.z = mod(p.z + advect.z * uTime + hw, uBoxW) - hw;
+vec3 velocity = vec3(-3.7, -uSpeed, 1.6);
+vec3 eye = uCamPos + vec3(uRainOrigin.x, 0.0, uRainOrigin.y);
+p += velocity * uTime - eye;
+p.xz = mod(p.xz + hw, uBoxW) - hw;
+p.y = mod(p.y + 2.2, uBoxH) - 2.2;
 float camDist = length(p);
-vNearFade = smoothstep(1.35, 3.8, camDist);
-vec3 velDir = normalize(vec3(-0.14, -1.0, 0.02) - uCarFwd * (0.45 + spd * 2.15));
-float dynLen = uStreakLen * (1.0 + spd * 1.45);
+float edge = max(abs(p.x),abs(p.z)) / hw;
+vNearFade = smoothstep(1.35, 3.8, camDist) * (1.0 - smoothstep(0.82,1.0,edge));
+vec3 velDir = normalize(velocity);
+float dynLen = uStreakLen * (1.0 + spd * 0.22);
 vec3 viewDir = normalize(p + vec3(1e-4));
 vec3 sideAxis = cross(velDir, viewDir);
 float sLen = length(sideAxis);
@@ -15811,7 +16012,7 @@ p.alive = true; p.age = 0;
 p.life = 0.42 + Math.random() * 0.16;
 p.size = 0.32 + Math.random() * 0.18;
 p.rot = 0;
-p.x = wp[0]; p.y = car.altitude + 0.03 + car.fordDepth * .14; p.z = wp[2];
+p.x = wp[0]; p.y = car.fordLevel == null ? car.altitude + .03 : car.fordLevel + .012; p.z = wp[2];
 p.vx = 0; p.vy = 0; p.vz = 0;
 }
 _spawnMud(car, wheelIdx) {
@@ -15897,7 +16098,7 @@ stepPool(this.mistParts,   this.mistMesh,   3.0,  0.13, 1.25, maxSprayY + 0.20);
 stepPool(this.rippleParts, this.rippleMesh, 0.0,  0.14, 1.00, null);
 stepPool(this.mudParts,    this.mudMesh,    15.5, 0.90, 1.12, maxSprayY + 0.18);
 }
-draw(renderer, time, inTunnel, speedNorm, themeId) {
+draw(renderer, time, inTunnel, speedNorm, themeId, origin) {
 const gl = this.gl;
 const v = renderer.viewMat;
 if (!this._camRight) { this._camRight = new Float32Array(3); this._camUp = new Float32Array(3); }
@@ -15949,7 +16150,7 @@ gl.useProgram(rp.prog);
 gl.uniformMatrix4fv(rp.u.uViewProj, false, renderer.vpMat);
 gl.uniform3fv(rp.u.uCamPos, renderer.camPos);
 gl.uniform3fv(rp.u.uCamRight, camRight);
-if (rp.u.uCarFwd) gl.uniform3fv(rp.u.uCarFwd, renderer.carFwd || FALLBACK_FWD);
+gl.uniform2f(rp.u.uRainOrigin, origin[0] % 7378, origin[2] % 7378);
 if (rp.u.uSpeedNorm) gl.uniform1f(rp.u.uSpeedNorm, spdN);
 gl.uniform1f(rp.u.uTime, time);
 gl.uniform1f(rp.u.uBoxW, 14.0);
@@ -17376,7 +17577,7 @@ const blip = this._blip ? Math.exp(-(t - this._lastShift) * 18) : 0;
 const charge = demand * Math.max(0, (rev - .22) * .98) + (boost ? .36 : 0);
 this._pressure += (charge - this._pressure) * (1 - Math.exp(-h * (charge > this._pressure ? 5.8 : 12)));
 this._throttleSmooth += (demand - this._throttleSmooth) * (1 - Math.exp(-h * 19));
-const load = Math.max(this._throttleSmooth, blip * .8);
+const load = Math.max(this._throttleSmooth * (car.shiftTarget ? car.clutch : 1), blip * .8);
 const idle = Math.max(0, 1 - spN * 10) * (1 - load);
 const lope = idle * (.016 * Math.sin(t * 12) + .009 * Math.sin(t * 20.7));
 const limiting = manual && rev >= .986 && demand > .8;
@@ -18970,7 +19171,6 @@ halfHeight: radius / proj[5], shiftX: proj[8], shiftY: proj[9],
 camOrbit = null;
 seatTravel = 0;
 if (camMode !== 'chase') setCameraMode('chase');
-car.manualGear = PV.autoGear(car);
 garage.show(false);
 instant = true;
 }
@@ -19782,10 +19982,11 @@ track.draw(renderer, simTime);
 blades.draw(renderer, simTime);
 trees.draw(renderer, simTime);
 const isCockpitNow = seatView;
-car.draw(renderer, simTime, isCockpitNow, track.sectorCount || 1);
 const tunFac = track.tunnelFactor(car.s, activeSeg);
+renderer.prepareVehicleLights(track.segments, car, tunFac);
+car.draw(renderer, simTime, isCockpitNow, track.sectorCount || 1);
 const speedNorm = Math.min(1.35, Math.max(0.0, (car.speed - 14.0) / 22.0) + boostView * 0.38);
-fx.draw(renderer, simTime, tunFac > 0.45, speedNorm, themeId);
+fx.draw(renderer, simTime, tunFac > 0.45, speedNorm, themeId, track.originOffset);
 renderer.finishPostPass(simTime, speedNorm, fx.splashDropEnergy, tunFac, pauseBlend, isCockpitNow ? 1.0 : 0.0, eyeExposure, eyeGlare);
 if (!settingsOpen && simTime + 1e-6 >= nextHudTime) {
 updateHUD();
@@ -19796,6 +19997,7 @@ frameCount++;
 applyLanguage(currentLang, false);
 updateAudioBtn(audio.muted);
 car.speed = car.vLong = 22;
+car.resetGearbox();
 car.showroom = true;
 car.step(0.016, coasting, track);
 openSettings('garage', true, true);
@@ -19988,6 +20190,7 @@ if (fx.clear) fx.clear();
 paceNotes.reset();
 car.s = typeof carS === 'number' ? carS : 48.0;
 car.lat = 0.0; car.speed = 35.8; car.vLong = 35.8; car.vLat = 0.0; car.headingErr = 0.0; car.yawRate = 0.0; car.driftAngle = 0.0;
+car.resetGearbox();
 car.step(0.016, { steer: 0, throttle: 0, brake: 0, handbrake: false, boost: false }, track);
 updateCamera(0.016, true);
 updateHUD();

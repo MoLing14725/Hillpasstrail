@@ -357,6 +357,43 @@
     return { mesh, face, strip };
   }
 
+  // The loft splits vertices along UV seams, livery boundaries and moving
+  // panels. Weld only their shading normals, weighted by the corner angle
+  // so a diagonal through a quad doesn't bias the highlight toward one side.
+  function smoothPanels({ positions: p, normals: n, attrs, indices }) {
+    const clusters = new Map();
+    const crease = Math.cos(42 * Math.PI / 180);
+    // Rally 22 shares two corners across each pair of triangles.
+    for (let corner = 0; corner < indices.length; corner++) {
+      const base = corner - corner % 3;
+      const i = 3 * indices[corner];
+      if (attrs[i] !== 0 && attrs[i] !== 1) continue;
+      const j = 3 * indices[base + (corner + 1) % 3];
+      const k = 3 * indices[base + (corner + 2) % 3];
+      const ax=p[j]-p[i], ay=p[j+1]-p[i+1], az=p[j+2]-p[i+2];
+      const bx=p[k]-p[i], by=p[k+1]-p[i+1], bz=p[k+2]-p[i+2];
+      const angle = Math.atan2(Math.hypot(ay*bz-az*by, az*bx-ax*bz, ax*by-ay*bx), ax*bx+ay*by+az*bz);
+      const key = [attrs[i], Math.round(p[i]*1e5), Math.round(p[i+1]*1e5), Math.round(p[i+2]*1e5)].join(',');
+      let groups = clusters.get(key);
+      if (!groups) clusters.set(key, groups = []);
+      let g = groups.find(v => v.nx*n[i] + v.ny*n[i+1] + v.nz*n[i+2] >= crease);
+      if (!g) {
+        g = { nx:n[i], ny:n[i+1], nz:n[i+2], x:0, y:0, z:0, corners:[] };
+        groups.push(g);
+      }
+      g.x += n[i]*angle; g.y += n[i+1]*angle; g.z += n[i+2]*angle;
+      g.corners.push(i);
+    }
+    for (const groups of clusters.values()) for (const g of groups) {
+      if (g.corners.length < 2) continue;
+      const length = Math.hypot(g.x,g.y,g.z);
+      if (length < 1e-8) continue;
+      for (const i of g.corners) {
+        n[i] = g.x/length; n[i+1] = g.y/length; n[i+2] = g.z/length;
+      }
+    }
+  }
+
   const lerpPoint = (a,b,t) => a.map((x,i) => x + (b[i]-x)*t);
   const sat = t => Math.max(0, Math.min(1, t));
 
@@ -757,6 +794,8 @@
         shape.face([lip[i],lip[j],cap[j],cap[i]],i>=4?2:0,axis);
       }
     }
+    // Keep the hood, windows and roof separate even when their seams touch.
+    for (const panel of [shape, canopy, lid, glass]) smoothPanels(panel.mesh);
     parts.push(canopy.mesh);
     interior.push(cabinLining(canopy.mesh), lining.mesh);
     addRaceTrim(parts,shape,s,model,wing,exhaust,nose,tail,lid);
@@ -1263,6 +1302,9 @@
     pushCap(rings[rings.length - 1], -0.01, -1);
 
     const shell = { positions: pos, normals: nrm, uvs: uv, attrs, indices: idx };
+    smoothPanels(shell);
+    smoothPanels(panel);
+    smoothPanels({ positions: gPos, normals: gNrm, attrs: gAttrs, indices: gIdx });
     chaseInteriorParts.push(cabinLining(shell));
     const parts = [shell];
     parts.push(
@@ -1534,6 +1576,9 @@
 
   // Relative wheel torque in each forward gear, before final drive and engine tuning.
   const GEAR_TORQUE = [0, 1.14, 1.02, 0.90, 0.79, 0.69, 0.60];
+  // Minimum longitudinal speed to pull each new gear with the stock final drive.
+  const MANUAL_MIN_KMH = [0, 0, 20, 35, 50, 70, 90];
+  const CLUTCH_OPEN = 0.05, SELECT_GEAR = 0.10, CLUTCH_BITE = 0.13;
 
   // Multipliers relative to the original rally setup. Rain resistance
   // attenuates grip loss without ever reversing its response to water.
@@ -1571,6 +1616,7 @@
 
   PV.RallyCar = class RallyCar {
     fitParts(model, tires, engine, exhaust = 0, gearbox = 0, wing = 0, wide = 0) {
+      const changedRatio = this.setup && this.setup.gearbox !== gearbox;
       const body = PV.CAR_SPECS[model], tire = compounds[tires], motor = engines[engine];
       const pipe = exhausts[exhaust], stock = exhausts[body.exhaust];
       const aero = wings[wing], kit = bodyKits[wide], ratios = PV.GEARBOXES[gearbox];
@@ -1595,6 +1641,7 @@
         mass: kit.mass, inertia: 1480 * massRatio * (1 + 0.035 * wide),
         downforce, drag, dragAccel: drag / massRatio,
       };
+      if (changedRatio) this.resetGearbox();
     }
 
     constructor(gl, textures) {
@@ -1727,6 +1774,7 @@
         uniform vec2 uWheelTurn;
         uniform float uWorkshop;
         ${PV.PBR_GLSL}
+        ${PV.VEHICLE_LIGHT_GLSL}
         out vec4 fragColor;
 
         vec3 racePlate(vec2 uv) {
@@ -2062,7 +2110,8 @@
             // Keep the livery visible under grazing sun, even on dark paint.
             col = mix(col, min(col, albedo * 1.15 + 0.25), uWorkshop * 0.8);
           }
-          float outAlpha = 1.0;
+          // Opaque bodywork carries the vehicle ID through the HDR pass.
+          float outAlpha = 0.82;
           if (mid == 1) {
             float fres = 0.18 + 0.68 * pow(1.0 - max(dot(N, V), 0.0), 2.6);
             vec3 H = normalize(uLightDir + V);
@@ -2082,6 +2131,7 @@
               }
             }
           }
+          col = vehicleLighting(col, vWorldPos, N, V, albedo, rough, metal, clearcoat, 1.0);
           col += emissive;
           col = applyFog(col, vWorldPos);
           fragColor = vec4(col, outAlpha);
@@ -2163,7 +2213,7 @@
       this.pos = [0, 0, 0]; this.altitude = 0; this.yaw = 0; this.pitch = 0; this.bank = 0;
       this.fwd = [0, 0, 1]; this.right = [-1, 0, 0];
       this.boostDepleted = this.boosting = false;
-      this.manualGear = PV.autoGear(this);
+      this.resetGearbox();
       this.hoodLift = 0;
       this.wiperPhase = 0;
       this.gameMode = this.gameMode || 'stage';
@@ -2174,6 +2224,7 @@
       this.checkpoints = 0; this.nextCheckpointS = 400.0;
       this.airborne = false;
       this.airHeight = this.verticalSpeed = this.landingImpact = this.landingAge = this.fordDepth = 0;
+      this.fordLevel = null;
       this._surfaceSeg = null;
       this._surfaceStep = this._pitchRate = this.crestG = 0;
       this.inPuddle = false; this.puddleIntensity = 0.0; this.roadWetness = 0;
@@ -2183,17 +2234,83 @@
     }
 
     setManual(enabled) {
-      if (enabled && !this.manual) this.manualGear = PV.autoGear(this);
       this.manual = enabled;
     }
 
+    resetGearbox() {
+      // Spawn / refit at rolling speed without playing through lower gears.
+      this.gear = 1;
+      while (this.gear < 6 && PV.shaftRPM(this, this.gear) > 6500) this.gear++;
+      this.shiftTarget = 0;
+      this.shiftElapsed = 1;
+      this.shiftLoad = 0;
+    }
+
+    _engage(gear) {
+      this.shiftFromRPM = PV.engineRPM(this, this.gear);
+      this.gear = gear;
+      this.shiftElapsed = 0;
+    }
+
     shift(delta) {
-      if (!this.manual || this.showroom || this.reversing) return;
-      const next = this.manualGear + delta;
-      if (next < 1 || next > 6) return;
-      // Engage immediately. The limiter in step() handles excess road speed.
-      this.manualGear = next;
+      if (!this.manual || this.showroom || this.reversing || this.shiftTarget || this.shiftElapsed < PV.SHIFT_TIME) return;
+      const next = this.gear + delta;
+      if (Math.abs(delta) !== 1 || next < 1 || next > 6) return;
+      // Check before opening the clutch. A rejected tap must never interrupt
+      // drive or turn into a delayed shift when the car reaches speed.
+      if (delta > 0 && this.vLong < MANUAL_MIN_KMH[next] * PV.getGearbox(this).speed / 3.6) return;
+      this.shiftFromRPM = PV.engineRPM(this, this.gear);
+      this.shiftTarget = next;
+      this.shiftDuration = delta > 0 ? 0.30 : 0.24;
+      this.shiftElapsed = 0;
       this.autoDemo = false;
+    }
+
+    get clutch() {
+      // Q/E operate an assisted clutch. The old ratio stays in place until
+      // drive is disconnected, then the new ratio takes up load progressively.
+      const t = this.shiftElapsed;
+      const fraction = this.shiftTarget
+        ? sat(1 - t / CLUTCH_OPEN) + sat((t - CLUTCH_BITE) / (this.shiftDuration - CLUTCH_BITE))
+        : sat((t / PV.SHIFT_TIME - 0.24) / 0.76);
+      return fraction * fraction * (3 - 2 * fraction);
+    }
+
+    _updateGearbox(dt, throttle, reverse) {
+      this.shiftElapsed = Math.min(1, this.shiftElapsed + dt);
+      if (reverse) {
+        this.gear = 1;
+        this.shiftTarget = 0;
+        this.shiftElapsed = 1;
+        this.shiftLoad = 0;
+        return;
+      }
+      if (this.shiftTarget) {
+        if (this.shiftElapsed >= SELECT_GEAR) this.gear = this.shiftTarget;
+        if (this.shiftElapsed >= this.shiftDuration) this.shiftTarget = 0;
+        return;
+      }
+      if (this.manual && !this.autoDemo && !this.showroom) return;
+      // A short lift to set up a corner should not immediately select a
+      // taller gear. A deeper pedal requests a lower ratio right away.
+      this.shiftLoad = Math.max(throttle, this.shiftLoad - dt * 1.45);
+      if (this.airborne) return;
+      if (this.vLong < 1 && this.gear > 1) {
+        this._engage(1);
+        return;
+      }
+      if (this.shiftElapsed < 0.32) return;
+      // Fifth can sit on the car's drag limit just below the nitro shift point.
+      // Select overdrive before that plateau, retaining kickdown hysteresis.
+      const upRPM = this.boosting ? (this.gear < 5 ? 7250 : 6800) : 3200 + 3600 * this.shiftLoad;
+      const rpm = PV.shaftRPM(this, this.gear);
+      // Test the RPM *after* a downshift. Leave headroom so a small speed
+      // change can't toggle between adjacent gears at the same throttle.
+      if (this.gear > 1 && PV.shaftRPM(this, this.gear - 1) < upRPM - 1150) {
+        this._engage(this.gear - 1);
+      } else if (this.gear < 6 && rpm >= upRPM && !this.isBraking && (throttle > 0.05 || rpm >= 7000)) {
+        this._engage(this.gear + 1);
+      }
     }
 
     step(dt, input, track) {
@@ -2209,12 +2326,12 @@
       if (!Number.isFinite(this.vLong) || Math.abs(this.speed - Math.hypot(this.vLong, this.vLat || 0)) > 2.5) {
         this.vLong = Math.max(0, this.speed || 0);
         this.vLat = 0.0;
+        this.resetGearbox();
       }
       if (!Number.isFinite(this.headingErr)) this.headingErr = 0.0;
       this.impactShake = Math.max(0, (this.impactShake || 0) - clampedDt * 3.8);
 
       const userActive = Math.abs(input.steer) > 0.05 || input.throttle > 0.05 || input.brake > 0.05 || input.handbrake || input.boost;
-      if (this.autoDemo) this.manualGear = PV.autoGear(this);
       if (userActive) this.autoDemo = false;
 
       let throttle = input.throttle, brake = input.brake, steer = input.steer, handbrake = input.handbrake, wantBoost = input.boost;
@@ -2244,7 +2361,10 @@
       // Separate falling rain from water left on the surface. Tunnels shelter
       // the car, while a river ford stays submerged even in dry weather.
       const tunnel = sp.seg?.surfMode === 2 ? track.tunnelFactor(this.s, sp.seg) : 0;
-      const ford = this.fordDepth = PV.fordDepth(sp.seg, this.s);
+      // Measure the water column above the actual road at this offset.
+      const waterY = sp.seg?.ford?.level;
+      const ford = this.fordDepth = waterY == null ? 0 : sat((waterY - track.sampleRoadSurfaceY(this.s, this.lat)) / .18);
+      this.fordLevel = ford > 0 ? waterY : null;
       const rain = PV.rainFraction() * (1 - tunnel);
       const wet = Math.max(ford, PV.LIGHT.wetness * (1 - 0.8 * tunnel));
       this.roadWetness = wet;
@@ -2278,6 +2398,7 @@
       if (this.showroom) {
         const prevLatSpeed = this.vLat;
         const spNow = this._followShowroomRoad(clampedDt, track, sp, surfaceGrip);
+        this._updateGearbox(clampedDt, this.prevThrottle, this.reversing);
         if (spNow) this._groundChassis(clampedDt, track, spNow, onShoulder, prevLatSpeed);
         return;
       }
@@ -2319,7 +2440,6 @@
         this.reverseHold = 0;
       }
       const reverse = this.vLong < 0 || this.reverseHold >= 0.22;
-      if (reverse) this.manualGear = 1;
       const reversePedal = reverse && wantsReverse ? brake : 0;
       this.reversePedal = reversePedal;
       throttle *= 1 - brake;
@@ -2367,12 +2487,17 @@
         }
       }
 
+      this._updateGearbox(clampedDt, throttle, reverse);
+      const clutch = this.clutch;
+      const manualCoupling = this.shiftTarget ? clutch : 1;
+      const wheelLoad = throttle * manualCoupling;
+
       // 3. Longitudinal Weight Transfer (Braking / Lift-Off -> Front Load; Hard Throttle -> Rear Squat)
-      const liftOff = Math.max(0.0, (this.prevThrottleSmooth || 0) - throttle);
-      this.prevThrottleSmooth = (this.prevThrottleSmooth || 0) + (throttle - (this.prevThrottleSmooth || 0)) * Math.min(1, clampedDt * 5.0);
+      const liftOff = Math.max(0.0, this.prevThrottleSmooth - wheelLoad);
+      this.prevThrottleSmooth += (wheelLoad - this.prevThrottleSmooth) * Math.min(1, clampedDt * 5.0);
       const crestUnload = Math.max(0.0, -this.crestG * 0.34);
       const targetShift = Math.max(-1.0, Math.min(1.0,
-        brake * 1.25 + (handbrake ? 0.45 : 0.0) + liftOff * 0.65 - throttle * 0.90 - Math.sin(sp.pitch || 0) * 0.85
+        brake * 1.25 + (handbrake ? 0.45 : 0.0) + liftOff * 0.65 - wheelLoad * 0.90 - Math.sin(sp.pitch || 0) * 0.85
       ));
       this.weightShift += (targetShift - this.weightShift) * Math.min(1, clampedDt * 8.2);
 
@@ -2405,7 +2530,14 @@
       const curSlip = Math.atan2(this.vLat, Math.max(4.0, Math.abs(this.vLong)));
       const assistBlend = Math.max(0, Math.min(1, (Math.abs(curSlip) - 0.04) / 0.08));
       const casterAssist = this.autoDemo || this.vLong < 8 ? 0 : this.driftBlend * assistBlend * Math.max(-0.24, Math.min(0.24, -curSlip * 0.42));
-      const delta = -this.steerInput * maxSteer + casterAssist * (1.0 - Math.min(0.55, Math.abs(this.steerInput) * 0.55));
+      // Blend over the first 2 km/h above the threshold so the rack does
+      // not snap while crossing 20. Scale curvature, not the wheel angle:
+      // tan(lock) / wheelbase is the rolling curvature before yaw limiting.
+      const ramp = sat((this.vLong * 3.6 - 20) / 2);
+      const turnScale = 1 - .5 * ramp*ramp*(3 - 2*ramp) * gripAssist;
+      const driftRate = !this.autoDemo && !reverse ? 1 + this.driftBlend : 1;
+      const requested = -this.steerInput * maxSteer + casterAssist * (1.0 - Math.min(0.55, Math.abs(this.steerInput) * 0.55));
+      const delta = turnScale === 1 ? requested : Math.atan(Math.tan(requested) * turnScale);
       this.frontSteer = delta;
       this.steeringWheel = this.autoDemo ? this.steerInput * 1.65 : -2.1 * Math.tanh(delta * 5.5);
       const cosD = Math.cos(delta), sinD = Math.sin(delta);
@@ -2424,7 +2556,7 @@
       // Steering into the slide opposes the yaw that produced it.
       const isCounterSteer = this.vLong > 8 && Math.abs(curSlip) > 0.10 && (this.steerInput * curSlip > 0.02);
       this.counterSteerActive = isCounterSteer;
-      const rearMod = handbrake ? 0.25 : (isCounterSteer ? 1.06 : (1.0 - throttle * 0.14 - Math.max(0, this.weightShift) * 0.16));
+      const rearMod = handbrake ? 0.25 : (isCounterSteer ? 1.06 : (1.0 - wheelLoad * 0.14 - Math.max(0, this.weightShift) * 0.16));
       const muR = Math.max(0.20, surfaceGrip * rearMod);
 
       // A larger steering lock alone just saturates the front tires. Raise
@@ -2442,27 +2574,31 @@
       const gearbox = PV.getGearbox(this);
       let maxSpeed = this.boosting ? this.setup.boostLimit : Math.max(this.setup.baseLimit, this.vLong - 12.0 * clampedDt);
       const lowSpeed = Math.max(0.0, 1.0 - Math.abs(this.vLong) / (40.0 * gearbox.speed));
-      const torqueCurve = 1.0 + 0.36 * lowSpeed;
       const drive = this.setup.peakDrive + (this.setup.drive - this.setup.peakDrive) * lowSpeed;
-      const power = (this.boosting ? 25.5 * this.setup.boost : 19.2 * drive) * gearbox.drive;
-      const manual = this.manual && !this.autoDemo && !this.showroom;
-      const gear = manual ? this.manualGear : PV.autoGear(this);
+      // Calibrate wheel thrust separately from the aero and gearing limits.
+      // The previous launch multiplier pushed a stock car past 3 g in first.
+      const power = (this.boosting ? 18.5 * this.setup.boost : 11.5 * drive) * gearbox.drive;
+      const gear = this.gear;
       let gearDrive = reverse ? 1 : GEAR_TORQUE[gear];
-      if (manual && !reverse) {
+      if (!reverse) {
         const limit = PV.gearLimit(this, gear);
         const ratio = this.vLong / limit;
-        // Low revs in a tall gear lose torque. Keep the launch gear usable at rest.
-        if (gear > 1) gearDrive *= 0.26 + 0.74 * Math.min(1, ratio / 0.62);
-        maxSpeed = Math.min(maxSpeed, Math.max(limit, this.vLong - 6 * clampedDt));
+        // Torque peaks in the midrange and tails off near redline.
+        // The launch clutch keeps first usable from a standing start.
+        const band = gear === 1 ? 1 : 0.15 + 0.85 * sat(ratio / 0.62);
+        gearDrive *= band * (1 - 0.10 * sat((ratio - 0.80) / 0.20));
+        gearDrive *= clutch;
+        // A downshift above redline only slows the car as the clutch bites.
+        if (manualCoupling > 0) maxSpeed = Math.min(maxSpeed, Math.max(limit, this.vLong - 6 * manualCoupling * clampedDt));
       }
-      const driveAccel = throttle * power * torqueCurve * gearDrive * (0.68 + 0.32 * surfaceGrip);
+      const driveAccel = throttle * power * gearDrive * (0.68 + 0.32 * surfaceGrip);
       const service = this.airborne ? 0 : brake * 26.5 * (0.55 + 0.45 * surfaceGrip);
       const rearLock = handbrake && !this.airborne ? 5.8 * (0.5 + 0.5 * surfaceGrip) : 0;
       const brakeAccel = service + rearLock;
       this._updateBrakes(clampedDt, this.vLong,
         reverse ? (reversePedal ? 0 : 16 * input.throttle) : service,
         reverse ? (handbrake ? 12 : 0) : rearLock);
-      const engineBrake = (throttle < 0.08 && this.vLong > 1.5) ? (1.35 + this.vLong * 0.028) : 0.0;
+      const engineBrake = (throttle < 0.08 && this.vLong > 1.5) ? (1.35 + this.vLong * 0.028) * manualCoupling : 0.0;
       const rollDrag = 0.48 + (onShoulder ? 4.4 : 0.0) + 3.0 * this.puddleIntensity;
       const aeroDrag = 0.0022 * this.vLong * Math.abs(this.vLong) * this.setup.dragAccel;
       const gradeForce = GRAVITY * Math.sin(sp.pitch || 0) * 0.72;
@@ -2473,7 +2609,7 @@
       const vergeTug = onShoulder ? Math.sign(this.lat) * 1.25 * lowSpdBlend : 0.0;
       const aLat = (FyF * cosD + FyR) / mass + this.vLong * this.yawRate + hydroTug + vergeTug;
       const yawDamp = -this.yawRate * (1.05 + (isCounterSteer ? 0.75 : 0.0)) * Iz;
-      const yawAccel = (-FyF * Lf * cosD + FyR * Lr + yawDamp) / Iz;
+      const yawAccel = ((-FyF * Lf * cosD + FyR * Lr) * driftRate * turnScale + yawDamp) / Iz;
 
       if (this.airborne) {
         // No traction while all four tires are clear of the road.
@@ -2490,14 +2626,16 @@
 
       const prevLatSpeed = this.vLat;
       const dynamic = reverse || this.airborne ? 0 : Math.min(1, Math.max(0, (this.vLong - 5) / 7));
-      this.yawRate = Math.max(-3.2, Math.min(3.2, this.yawRate + dynamic * yawAccel * clampedDt));
+      const yawLimit = 3.2 * driftRate;
+      this.yawRate = Math.max(-yawLimit, Math.min(yawLimit, this.yawRate + dynamic * yawAccel * clampedDt));
       this.vLat = Math.max(-18, Math.min(18, this.vLat + dynamic * aLat * clampedDt));
 
       // Normal cornering tracks a rolling bicycle. Stabilize both the yaw
       // and the rear contact patch, leaving free slip for handbrake drifts.
       const support = 1 - dynamic + dynamic * gripAssist;
       if (support > 0 && !this.airborne) {
-        const rollingYaw = Math.max(-1.25, Math.min(1.25, this.vLong * Math.tan(delta) / effectiveBase));
+        const maxYaw = 1.25 * turnScale;
+        const rollingYaw = driftRate * Math.max(-maxYaw, Math.min(maxYaw, this.vLong * Math.tan(delta) / effectiveBase));
         const follow = 1 - Math.exp(-24 * support * clampedDt);
         this.yawRate += (rollingYaw - this.yawRate) * follow;
         // Bound tire recovery after a slide or a wall impact.
