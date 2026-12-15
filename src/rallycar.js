@@ -2535,7 +2535,7 @@
       // tan(lock) / wheelbase is the rolling curvature before yaw limiting.
       const ramp = sat((this.vLong * 3.6 - 20) / 2);
       const turnScale = 1 - .5 * ramp*ramp*(3 - 2*ramp) * gripAssist;
-      const driftRate = !this.autoDemo && !reverse ? 1 + this.driftBlend : 1;
+      const driftRate = !this.autoDemo && !reverse ? 1 - 0.25 * this.driftBlend : 1;
       const requested = -this.steerInput * maxSteer + casterAssist * (1.0 - Math.min(0.55, Math.abs(this.steerInput) * 0.55));
       const delta = turnScale === 1 ? requested : Math.atan(Math.tan(requested) * turnScale);
       this.frontSteer = delta;
