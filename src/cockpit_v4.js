@@ -1187,6 +1187,9 @@
   const ARM_LENGTH = 0.295, FOREARM_LENGTH = 0.269;
   const LEVER_BASE = [C.shifterPos[0], C.tunnelTopY + 0.032, C.shifterPos[2]];
   const GRIP_HEIGHT = 0.406;
+  // Fixed grip points in wheel space, just above the two spokes.
+  const GRIP_ANGLE = .125;
+  const GRIP_X = C.wheelRadius * Math.cos(GRIP_ANGLE), GRIP_Y = C.wheelRadius * Math.sin(GRIP_ANGLE);
 
   function buildDriverMesh(gl, g) {
     let start = 0;
@@ -1399,7 +1402,7 @@
         this.direction * smooth((t-.105)/.060) * (1-smooth((t-.165)/.077));
     }
     update(car) {
-      const steer = -car.steeringWheel;
+      const steer = -car.visualWheelAngle;
       PV.M4.fromTRS(this.joints[WHEEL], C.wheelCenter, 0,C.wheelTiltX,steer,1,1,1);
       this.leverTilt = .045 + this.stroke*.137;
       PV.M4.fromTRS(this.joints[LEVER], LEVER_BASE, 0,this.leverTilt,-.04,1,1,1);
@@ -1414,35 +1417,38 @@
       this.arm(RIGHT_ARM,1,steer,this.reach);
     }
     arm(bone,side,steer,reach) {
-      // Track the rim exactly near centre. At large lock feed it through the
-      // gloves instead of crossing both arms through the dash and one another.
-      const turn = side*steer;
-      const arc = turn > .48 ? .48+.18*Math.tanh((turn-.48)/.18) :
-                  turn < -.87 ? -.87+.35*Math.tanh((turn+.87)/.35) : turn;
-      const angle = side*(.125+arc);
-      const x = side*C.wheelRadius*Math.cos(angle), y = side*C.wheelRadius*Math.sin(angle);
+      // Use the same transform as the wheel stripe and spokes, including at full lock.
+      const wheel = this.joints[WHEEL], angle = steer + side*GRIP_ANGLE;
       const lever = this.joints[LEVER], grip = this.grip;
-      const lift = 4*reach*(1-reach);
-      grip[0] = C.wheelCenter[0] + x;
-      grip[1] = C.wheelCenter[1] + y*Math.cos(C.wheelTiltX);
-      grip[2] = C.wheelCenter[2] + y*Math.sin(C.wheelTiltX);
-      for (let k=0; k<3; k++) grip[k] += reach*(lever[12+k]+GRIP_HEIGHT*lever[4+k]-grip[k]);
+      // Release the fingers first. Pull the hand towards the driver before
+      // sweeping across the rim, then close it only after reaching the lever.
+      const open = smooth(Math.min(reach,1-reach)/.08);
+      const travel = Math.max(0, Math.min(1, (reach-.08)/.84));
+      const lift = 4*travel*(1-travel);
+      reach = smooth(travel);
+      for (let k=0; k<3; k++) {
+        const rim = wheel[12+k] + side*GRIP_X*wheel[k] + GRIP_Y*wheel[4+k];
+        grip[k] = rim + reach*(lever[12+k]+GRIP_HEIGHT*lever[4+k]-rim);
+      }
       grip[1] += .026*lift;
-      grip[2] += .055*lift;
+      grip[2] += (.06 + .07*smooth(Math.abs(steer)/1.8))*lift*(1.3-.6*reach);
       const hand = this.joints[bone+2];
       PV.M4.fromTRS(hand,grip,0,C.wheelTiltX+(this.leverTilt-C.wheelTiltX)*reach,
         angle+(-.04-angle)*reach,1,1,1);
       if (side > 0) {
         // Open the fingers around the knuckle as the hand clears either grip.
-        const f = this.joints[FINGERS], yaw = .94*lift;
+        const f = this.joints[FINGERS], yaw = 1.5*open;
         this.pivot[0] = .038*(1-Math.cos(yaw));
         this.pivot[2] = -.038*Math.sin(yaw);
         PV.M4.fromTRS(f,this.pivot,-yaw,0,0,1,1,1);
         PV.M4.multiply(f,hand,f);
       }
-      // Roll the shoulder forward slightly so the arm stays bent on a push.
+      // Reach across the wheel with the raised shoulder instead of sliding the palm.
+      const across = smooth((side*steer-.78)/1.25)*(1-reach);
       const a = this.shoulder, b = this.wrist, e = this.elbow;
-      a[0] = C.driverX+side*.184; a[1] = .694; a[2] = .365-.028*reach;
+      a[0] = C.driverX + side*(.184-.018*across);
+      a[1] = .694+.018*across;
+      a[2] = .365-.028*reach-.046*across;
       for (let k=0;k<3;k++) b[k] = grip[k]+hand[k]*side*.038-hand[4+k]*.047+hand[8+k]*.071;
 
       // Two-link inverse kinematics. Project an outward/down pole onto the

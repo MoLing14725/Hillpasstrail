@@ -3399,7 +3399,7 @@
 
       const camPos = [0, 3, -8], camLook = [0, 1, 10];
       let springSwing = 0, springSwingVel = 0, camRoll = 0;
-      let boostView = 0, headLon = 0;
+      let boostView = 0, headLon = 0, viewSlip = 0, viewSpeed = 0;
       let reverseView = 0, smoothCamYaw = 0, smoothCamPitch = 0, smoothDistBack = 5.5, smoothFov = 55.0, smoothHeight = 1.72, smoothShake = 0.0;
       let nextHudTime = 0;
       let hudX = 0, hudY = 0, hudRX = 0, hudRY = 0, hudRZ = 0, hudScale = 1.0;
@@ -3461,11 +3461,18 @@
         const sp = track.sampleAtS(car.s);
         const spAhead = track.sampleAtS(car.s + 16.0);
         const roadYaw = sp ? sp.yaw : car.yaw;
+        // A barrier can reverse lateral velocity and shed speed in one tick.
+        // Ease that change in both views, fading the lag out with the impact.
+        const tau = Math.min(.09, car.impactShake * .42);
+        const follow = snap || !tau ? 1 : 1 - Math.exp(-dt / tau);
+        viewSlip += (car.driftAngle - viewSlip) * follow;
+        viewSpeed += (car.speed - viewSpeed) * follow;
+        const viewHeading = car.headingErr + car.impactYaw;
         // Follow the driver's heading promptly, keeping some road preview in a slide.
         const driving = !car.autoDemo && !car.reversing;
         const targetYaw = driving
-          ? roadYaw + car.headingErr * 0.70 - car.driftAngle * 0.30 * Math.min(1, car.speed / 15)
-          : roadYaw + car.headingErr * 0.44 + car.driftAngle * 0.14;
+          ? roadYaw + viewHeading * 0.70 - viewSlip * 0.30 * Math.min(1, viewSpeed / 15)
+          : roadYaw + viewHeading * 0.44 + viewSlip * 0.14;
         const targetPitch = car.pitch;
         if (snap) {
           smoothCamYaw = targetYaw;
@@ -3480,7 +3487,7 @@
         const sy = Math.sin(smoothCamYaw), cy = Math.cos(smoothCamYaw);
         const rx = -cy, rz = sy;
 
-        const targetSwing = -car.driftAngle * 0.68 - 0.04;
+        const targetSwing = -viewSlip * 0.68 - 0.04;
         if (snap) {
           springSwing = targetSwing; springSwingVel = 0;
         } else {
@@ -3490,8 +3497,8 @@
           springSwing += springSwingVel * dt;
         }
 
-        const speedFrac = Math.min(1, car.speed / 38.0);
-        const targetShake = speedFrac * (0.009 + (car.inPuddle ? 0.006 : 0.0) + (car.onVerge ? 0.022 : 0.0) + Math.abs(car.driftAngle) * 0.018) + (car.impactShake || 0) * 0.095;
+        const speedFrac = Math.min(1, viewSpeed / 38.0);
+        const targetShake = speedFrac * (0.009 + (car.inPuddle ? 0.006 : 0.0) + (car.onVerge ? 0.022 : 0.0) + Math.abs(viewSlip) * 0.018) + car.impactShake * 0.045;
         smoothShake = snap ? targetShake : (smoothShake + (targetShake - smoothShake) * (1.0 - Math.exp(-8.0 * dt)));
         const shX = Math.sin(simTime * 34.0) * smoothShake;
         const shY = Math.cos(simTime * 47.0) * smoothShake * 0.80;
@@ -3504,8 +3511,8 @@
         // See over the Trail X rack. Back up proportionally to keep the
         // bumper clear of the dial. Reverse already has an elevated camera.
         const rackLift = car.modelId === 2 ? 0.52 * (1 - backing) : 0;
-        const targetDistBack = 6.25 + rackLift * 1.72 + portraitRoom + speedFrac * 0.48 + Math.abs(car.driftAngle) * 0.40 + boostView * 0.58 - (car.weightShift || 0) * 0.16 + backing * 1.3;
-        const targetHeight = 1.72 + rackLift + Math.abs(car.driftAngle) * 0.08 - boostView * 0.06 + backing * 1.55;
+        const targetDistBack = 6.25 + rackLift * 1.72 + portraitRoom + speedFrac * 0.48 + Math.abs(viewSlip) * 0.40 + boostView * 0.58 - (car.weightShift || 0) * 0.16 + backing * 1.3;
+        const targetHeight = 1.72 + rackLift + Math.abs(viewSlip) * 0.08 - boostView * 0.06 + backing * 1.55;
         const targetFovDeg = 54.0 + fovOffsetDeg + speedFrac * 4.2 + boostView * 6.2;
         if (snap) {
           reverseView = backing;
@@ -3530,7 +3537,7 @@
         const ly = car.altitude * 0.35 + aheadY * 0.65 + 0.74 + Math.sin(smoothCamPitch) * 1.1;
         const lz = car.pos[2] + cy * aim + rz * (springSwing * 0.16);
 
-        const targetRoll = -car.driftAngle * 0.095 - (car.bank || 0) * 0.34;
+        const targetRoll = -viewSlip * 0.095 - (car.bank || 0) * 0.34;
         // Dolly along a reversible path between two live poses. Both continue
         // following the vehicle as it accelerates, drifts or shifts origin.
         const orbit = camOrbit && camOrbit.dist > .1;
@@ -3552,7 +3559,7 @@
           renderer.nearPlane = .25 - .20 * seat;
           const m = car.modelMat;
           const al = PV.COCKPIT_V4_ALIGN || { yOff: 0.21, zOff: -0.14 };
-          const headLat = Math.max(-0.022, Math.min(0.022, -car.driftAngle * 0.032));
+          const headLat = Math.max(-0.022, Math.min(0.022, -viewSlip * 0.032));
           const targetLon = Math.max(-0.016, Math.min(0.016, -0.01 * boostView + car.weightShift * 0.012));
           headLon += (targetLon - headLon) * (1 - Math.exp(-10 * dt));
           const idleVibe = Math.sin(simTime * 52.0) * 0.0005 * (1.0 - speedFrac * 0.5);
@@ -3561,7 +3568,7 @@
           camPos[1] = m[1]*ex + m[5]*ey + m[9]*ez  + m[13];
           camPos[2] = m[2]*ex + m[6]*ey + m[10]*ez + m[14];
           // Local -X looks into a right turn.
-          const kx = 0.30 - car.steeringWheel * 0.17 - car.driftAngle * 1.15;
+          const kx = 0.30 - car.steeringWheel * 0.17 - viewSlip * 1.15;
           const ky = 0.70 + al.yOff + Math.sin(smoothCamPitch) * 0.55, kz = 12.0;
           camLook[0] = m[0]*kx + m[4]*ky + m[8]*kz  + m[12];
           camLook[1] = m[1]*kx + m[5]*ky + m[9]*kz  + m[13];

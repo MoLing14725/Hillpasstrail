@@ -2172,9 +2172,10 @@
       this.wheelJounce = [0, 0, 0, 0]; this.wheelJounceVel = [0, 0, 0, 0];
       this.weightShift = 0.0; this.gripFactor = 0.88; this.isBraking = false;
       this.understeer = 0.0; this.surfaceType = 'gravel'; this.driftVel = 0.0;
-      this.steeringWheel = 0; this.driftBlend = 0; this.steerGrip = 0;
+      this.steeringWheel = 0; this.visualWheelAngle = 0;
+      this.driftBlend = 0; this.steerGrip = 0;
       this.prevThrottleSmooth = 0.0; this.counterSteerActive = false;
-      this.wallImpactVel = 0.0; this.impactShake = 0.0; this.onVerge = false;
+      this.wallImpactVel = 0.0; this.impactShake = 0.0; this.impactYaw = 0; this.onVerge = false;
       this.brakeGlow = 0.0; this.backfireTimer = 0.0;
       this.frontHeat = this.rearHeat = 0;
       this.pos = [0, 0, 0]; this.altitude = 0; this.yaw = 0; this.pitch = 0; this.bank = 0;
@@ -2665,9 +2666,12 @@
         const vLatRoad = -this.vLong * sinH + this.vLat * cosH;
         const vNormal = vLatRoad * wallSide; // > 0 means impacting into barrier
 
-        // Deflect nose smoothly back along barrier tangent when angled into the wall
+        // Apply the collision immediately, but carry its heading correction
+        // into the rendered body, wheels and seat over the next few frames.
         if (this.headingErr * wallSide * (reverse ? -1 : 1) < 0) {
+          const before = this.headingErr;
           this.headingErr *= Math.max(0.35, 1.0 - clampedDt * 9.5);
+          this.impactYaw = Math.max(-.18, Math.min(.18, this.impactYaw + before - this.headingErr));
         }
         const cosH2 = Math.cos(this.headingErr), sinH2 = Math.sin(this.headingErr);
 
@@ -2958,24 +2962,38 @@
       this.pos[1] = this.altitude + this.suspBounce;
       this.wheelSpin += (this.reversing ? -1 : 1) * (this.speed / (0.38 * (this.wheelRadiusScale || 1))) * clampedDt;
 
-      const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+      // Ease only the driver's wheel and hands, once per simulation step.
+      // Unwind faster into countersteer. The front tires and camera keep their original inputs.
+      const wheelError = this.steeringWheel - this.visualWheelAngle;
+      const unwinding = this.visualWheelAngle * wheelError < 0;
+      const maxTurn = (unwinding ? 19 : 14) * clampedDt; // radians per step
+      const turn = wheelError * (1 - Math.exp(-(unwinding ? 30 : 22) * clampedDt));
+      this.visualWheelAngle += Math.max(-maxTurn, Math.min(maxTurn, turn));
+
+      if (this.impactYaw) {
+        this.impactYaw *= Math.exp(-14 * clampedDt);
+        if (Math.abs(this.impactYaw) < 1e-6) this.impactYaw = 0;
+      }
+      const cy = Math.cos(this.renderYaw), sy = Math.sin(this.renderYaw);
       this.fwd[0] = sy; this.fwd[1] = Math.sin(this.pitch); this.fwd[2] = cy;
       this.right[0] = -cy; this.right[2] = sy;
       this.rebuildMatrices();
     }
 
+    get renderYaw() { return this.yaw + this.impactYaw; }
+
     rebuildMatrices() {
       // Road offsets increase toward the right, model X toward the left.
-      PV.M4.fromTRS(this.modelMat, this.pos, this.yaw, -this.pitch + this.bodyPitch, -this.bank + this.bodyRoll, 1, 1, 1);
+      PV.M4.fromTRS(this.modelMat, this.pos, this.renderYaw, -this.pitch + this.bodyPitch, -this.bank + this.bodyRoll, 1, 1, 1);
       // Let the unloaded wheels extend without moving the flight path or
       // letting the extra travel push the tires through the landing surface.
       const droop = .065 * this.airHeight / (.10 + this.airHeight);
-      PV.M4.fromTRS(this.wheelFrame, [this.pos[0], this.altitude + 0.01 - droop, this.pos[2]], this.yaw, -this.pitch, -this.bank, 1, 1, 1);
+      PV.M4.fromTRS(this.wheelFrame, [this.pos[0], this.altitude + 0.01 - droop, this.pos[2]], this.renderYaw, -this.pitch, -this.bank, 1, 1, 1);
     }
 
     getWheelWorldPos(idx, out = [0, 0, 0]) {
       const o = this.wheelOffsets[idx];
-      const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+      const cy = Math.cos(this.renderYaw), sy = Math.sin(this.renderYaw);
       out[0] = this.pos[0] + o[0] * cy + o[2] * sy;
       out[1] = this.wheelFrame[13] + .07 + this.wheelFrame[1] * o[0] + this.wheelFrame[9] * o[2];
       out[2] = this.pos[2] - o[0] * sy + o[2] * cy;

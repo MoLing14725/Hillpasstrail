@@ -12375,6 +12375,8 @@ const NAVY = 21, ORANGE = 22, IVORY = 23, RUBBER = 24, VISOR = 25, SHELL = 26, G
 const ARM_LENGTH = 0.295, FOREARM_LENGTH = 0.269;
 const LEVER_BASE = [C.shifterPos[0], C.tunnelTopY + 0.032, C.shifterPos[2]];
 const GRIP_HEIGHT = 0.406;
+const GRIP_ANGLE = .125;
+const GRIP_X = C.wheelRadius * Math.cos(GRIP_ANGLE), GRIP_Y = C.wheelRadius * Math.sin(GRIP_ANGLE);
 function buildDriverMesh(gl, g) {
 let start = 0;
 function finishPart(joint) {
@@ -12561,7 +12563,7 @@ this.stroke = this.startStroke * (1-approach) +
 this.direction * smooth((t-.105)/.060) * (1-smooth((t-.165)/.077));
 }
 update(car) {
-const steer = -car.steeringWheel;
+const steer = -car.visualWheelAngle;
 PV.M4.fromTRS(this.joints[WHEEL], C.wheelCenter, 0,C.wheelTiltX,steer,1,1,1);
 this.leverTilt = .045 + this.stroke*.137;
 PV.M4.fromTRS(this.joints[LEVER], LEVER_BASE, 0,this.leverTilt,-.04,1,1,1);
@@ -12576,31 +12578,33 @@ this.arm(LEFT_ARM,-1,steer,0);
 this.arm(RIGHT_ARM,1,steer,this.reach);
 }
 arm(bone,side,steer,reach) {
-const turn = side*steer;
-const arc = turn > .48 ? .48+.18*Math.tanh((turn-.48)/.18) :
-turn < -.87 ? -.87+.35*Math.tanh((turn+.87)/.35) : turn;
-const angle = side*(.125+arc);
-const x = side*C.wheelRadius*Math.cos(angle), y = side*C.wheelRadius*Math.sin(angle);
+const wheel = this.joints[WHEEL], angle = steer + side*GRIP_ANGLE;
 const lever = this.joints[LEVER], grip = this.grip;
-const lift = 4*reach*(1-reach);
-grip[0] = C.wheelCenter[0] + x;
-grip[1] = C.wheelCenter[1] + y*Math.cos(C.wheelTiltX);
-grip[2] = C.wheelCenter[2] + y*Math.sin(C.wheelTiltX);
-for (let k=0; k<3; k++) grip[k] += reach*(lever[12+k]+GRIP_HEIGHT*lever[4+k]-grip[k]);
+const open = smooth(Math.min(reach,1-reach)/.08);
+const travel = Math.max(0, Math.min(1, (reach-.08)/.84));
+const lift = 4*travel*(1-travel);
+reach = smooth(travel);
+for (let k=0; k<3; k++) {
+const rim = wheel[12+k] + side*GRIP_X*wheel[k] + GRIP_Y*wheel[4+k];
+grip[k] = rim + reach*(lever[12+k]+GRIP_HEIGHT*lever[4+k]-rim);
+}
 grip[1] += .026*lift;
-grip[2] += .055*lift;
+grip[2] += (.06 + .07*smooth(Math.abs(steer)/1.8))*lift*(1.3-.6*reach);
 const hand = this.joints[bone+2];
 PV.M4.fromTRS(hand,grip,0,C.wheelTiltX+(this.leverTilt-C.wheelTiltX)*reach,
 angle+(-.04-angle)*reach,1,1,1);
 if (side > 0) {
-const f = this.joints[FINGERS], yaw = .94*lift;
+const f = this.joints[FINGERS], yaw = 1.5*open;
 this.pivot[0] = .038*(1-Math.cos(yaw));
 this.pivot[2] = -.038*Math.sin(yaw);
 PV.M4.fromTRS(f,this.pivot,-yaw,0,0,1,1,1);
 PV.M4.multiply(f,hand,f);
 }
+const across = smooth((side*steer-.78)/1.25)*(1-reach);
 const a = this.shoulder, b = this.wrist, e = this.elbow;
-a[0] = C.driverX+side*.184; a[1] = .694; a[2] = .365-.028*reach;
+a[0] = C.driverX + side*(.184-.018*across);
+a[1] = .694+.018*across;
+a[2] = .365-.028*reach-.046*across;
 for (let k=0;k<3;k++) b[k] = grip[k]+hand[k]*side*.038-hand[4+k]*.047+hand[8+k]*.071;
 const dx = b[0]-a[0], dy = b[1]-a[1], dz = b[2]-a[2];
 const d = Math.hypot(dx,dy,dz);
@@ -14954,9 +14958,10 @@ this.suspBounce = 0.0; this.suspVel = 0.0;
 this.wheelJounce = [0, 0, 0, 0]; this.wheelJounceVel = [0, 0, 0, 0];
 this.weightShift = 0.0; this.gripFactor = 0.88; this.isBraking = false;
 this.understeer = 0.0; this.surfaceType = 'gravel'; this.driftVel = 0.0;
-this.steeringWheel = 0; this.driftBlend = 0; this.steerGrip = 0;
+this.steeringWheel = 0; this.visualWheelAngle = 0;
+this.driftBlend = 0; this.steerGrip = 0;
 this.prevThrottleSmooth = 0.0; this.counterSteerActive = false;
-this.wallImpactVel = 0.0; this.impactShake = 0.0; this.onVerge = false;
+this.wallImpactVel = 0.0; this.impactShake = 0.0; this.impactYaw = 0; this.onVerge = false;
 this.brakeGlow = 0.0; this.backfireTimer = 0.0;
 this.frontHeat = this.rearHeat = 0;
 this.pos = [0, 0, 0]; this.altitude = 0; this.yaw = 0; this.pitch = 0; this.bank = 0;
@@ -15347,7 +15352,9 @@ const vS = this.vLong * cosH + this.vLat * sinH;
 const vLatRoad = -this.vLong * sinH + this.vLat * cosH;
 const vNormal = vLatRoad * wallSide;
 if (this.headingErr * wallSide * (reverse ? -1 : 1) < 0) {
+const before = this.headingErr;
 this.headingErr *= Math.max(0.35, 1.0 - clampedDt * 9.5);
+this.impactYaw = Math.max(-.18, Math.min(.18, this.impactYaw + before - this.headingErr));
 }
 const cosH2 = Math.cos(this.headingErr), sinH2 = Math.sin(this.headingErr);
 const travelSign = reverse ? -1 : 1;
@@ -15586,19 +15593,29 @@ this.wheelJounce[wi] += this.wheelJounceVel[wi] * clampedDt;
 this.gradePct = Math.round(Math.tan(this.pitch || 0) * 100);
 this.pos[1] = this.altitude + this.suspBounce;
 this.wheelSpin += (this.reversing ? -1 : 1) * (this.speed / (0.38 * (this.wheelRadiusScale || 1))) * clampedDt;
-const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+const wheelError = this.steeringWheel - this.visualWheelAngle;
+const unwinding = this.visualWheelAngle * wheelError < 0;
+const maxTurn = (unwinding ? 19 : 14) * clampedDt;
+const turn = wheelError * (1 - Math.exp(-(unwinding ? 30 : 22) * clampedDt));
+this.visualWheelAngle += Math.max(-maxTurn, Math.min(maxTurn, turn));
+if (this.impactYaw) {
+this.impactYaw *= Math.exp(-14 * clampedDt);
+if (Math.abs(this.impactYaw) < 1e-6) this.impactYaw = 0;
+}
+const cy = Math.cos(this.renderYaw), sy = Math.sin(this.renderYaw);
 this.fwd[0] = sy; this.fwd[1] = Math.sin(this.pitch); this.fwd[2] = cy;
 this.right[0] = -cy; this.right[2] = sy;
 this.rebuildMatrices();
 }
+get renderYaw() { return this.yaw + this.impactYaw; }
 rebuildMatrices() {
-PV.M4.fromTRS(this.modelMat, this.pos, this.yaw, -this.pitch + this.bodyPitch, -this.bank + this.bodyRoll, 1, 1, 1);
+PV.M4.fromTRS(this.modelMat, this.pos, this.renderYaw, -this.pitch + this.bodyPitch, -this.bank + this.bodyRoll, 1, 1, 1);
 const droop = .065 * this.airHeight / (.10 + this.airHeight);
-PV.M4.fromTRS(this.wheelFrame, [this.pos[0], this.altitude + 0.01 - droop, this.pos[2]], this.yaw, -this.pitch, -this.bank, 1, 1, 1);
+PV.M4.fromTRS(this.wheelFrame, [this.pos[0], this.altitude + 0.01 - droop, this.pos[2]], this.renderYaw, -this.pitch, -this.bank, 1, 1, 1);
 }
 getWheelWorldPos(idx, out = [0, 0, 0]) {
 const o = this.wheelOffsets[idx];
-const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+const cy = Math.cos(this.renderYaw), sy = Math.sin(this.renderYaw);
 out[0] = this.pos[0] + o[0] * cy + o[2] * sy;
 out[1] = this.wheelFrame[13] + .07 + this.wheelFrame[1] * o[0] + this.wheelFrame[9] * o[2];
 out[2] = this.pos[2] - o[0] * sy + o[2] * cy;
@@ -19760,7 +19777,7 @@ return _inputReuse;
 }
 const camPos = [0, 3, -8], camLook = [0, 1, 10];
 let springSwing = 0, springSwingVel = 0, camRoll = 0;
-let boostView = 0, headLon = 0;
+let boostView = 0, headLon = 0, viewSlip = 0, viewSpeed = 0;
 let reverseView = 0, smoothCamYaw = 0, smoothCamPitch = 0, smoothDistBack = 5.5, smoothFov = 55.0, smoothHeight = 1.72, smoothShake = 0.0;
 let nextHudTime = 0;
 let hudX = 0, hudY = 0, hudRX = 0, hudRY = 0, hudRZ = 0, hudScale = 1.0;
@@ -19811,10 +19828,15 @@ boostView += ((car.boosting ? 1 : 0) - boostView) * (1 - Math.exp(-6.5 * dt));
 const sp = track.sampleAtS(car.s);
 const spAhead = track.sampleAtS(car.s + 16.0);
 const roadYaw = sp ? sp.yaw : car.yaw;
+const tau = Math.min(.09, car.impactShake * .42);
+const follow = snap || !tau ? 1 : 1 - Math.exp(-dt / tau);
+viewSlip += (car.driftAngle - viewSlip) * follow;
+viewSpeed += (car.speed - viewSpeed) * follow;
+const viewHeading = car.headingErr + car.impactYaw;
 const driving = !car.autoDemo && !car.reversing;
 const targetYaw = driving
-? roadYaw + car.headingErr * 0.70 - car.driftAngle * 0.30 * Math.min(1, car.speed / 15)
-: roadYaw + car.headingErr * 0.44 + car.driftAngle * 0.14;
+? roadYaw + viewHeading * 0.70 - viewSlip * 0.30 * Math.min(1, viewSpeed / 15)
+: roadYaw + viewHeading * 0.44 + viewSlip * 0.14;
 const targetPitch = car.pitch;
 if (snap) {
 smoothCamYaw = targetYaw;
@@ -19828,7 +19850,7 @@ smoothCamPitch += (targetPitch - smoothCamPitch) * (1.0 - Math.exp(-7.5 * dt));
 }
 const sy = Math.sin(smoothCamYaw), cy = Math.cos(smoothCamYaw);
 const rx = -cy, rz = sy;
-const targetSwing = -car.driftAngle * 0.68 - 0.04;
+const targetSwing = -viewSlip * 0.68 - 0.04;
 if (snap) {
 springSwing = targetSwing; springSwingVel = 0;
 } else {
@@ -19837,16 +19859,16 @@ const acc = omega * omega * (targetSwing - springSwing) - 2.0 * omega * springSw
 springSwingVel += acc * dt;
 springSwing += springSwingVel * dt;
 }
-const speedFrac = Math.min(1, car.speed / 38.0);
-const targetShake = speedFrac * (0.009 + (car.inPuddle ? 0.006 : 0.0) + (car.onVerge ? 0.022 : 0.0) + Math.abs(car.driftAngle) * 0.018) + (car.impactShake || 0) * 0.095;
+const speedFrac = Math.min(1, viewSpeed / 38.0);
+const targetShake = speedFrac * (0.009 + (car.inPuddle ? 0.006 : 0.0) + (car.onVerge ? 0.022 : 0.0) + Math.abs(viewSlip) * 0.018) + car.impactShake * 0.045;
 smoothShake = snap ? targetShake : (smoothShake + (targetShake - smoothShake) * (1.0 - Math.exp(-8.0 * dt)));
 const shX = Math.sin(simTime * 34.0) * smoothShake;
 const shY = Math.cos(simTime * 47.0) * smoothShake * 0.80;
 const backing = Math.min(1, Math.max(0, -car.vLong / 4));
 const portraitRoom = Math.max(0, Math.min(2.2, renderer.height / renderer.width * 2.8 - 4.1));
 const rackLift = car.modelId === 2 ? 0.52 * (1 - backing) : 0;
-const targetDistBack = 6.25 + rackLift * 1.72 + portraitRoom + speedFrac * 0.48 + Math.abs(car.driftAngle) * 0.40 + boostView * 0.58 - (car.weightShift || 0) * 0.16 + backing * 1.3;
-const targetHeight = 1.72 + rackLift + Math.abs(car.driftAngle) * 0.08 - boostView * 0.06 + backing * 1.55;
+const targetDistBack = 6.25 + rackLift * 1.72 + portraitRoom + speedFrac * 0.48 + Math.abs(viewSlip) * 0.40 + boostView * 0.58 - (car.weightShift || 0) * 0.16 + backing * 1.3;
+const targetHeight = 1.72 + rackLift + Math.abs(viewSlip) * 0.08 - boostView * 0.06 + backing * 1.55;
 const targetFovDeg = 54.0 + fovOffsetDeg + speedFrac * 4.2 + boostView * 6.2;
 if (snap) {
 reverseView = backing;
@@ -19869,7 +19891,7 @@ const aim = 13.5 - 12 * reverseView;
 const lx = car.pos[0] + sy * aim + rx * (springSwing * 0.16);
 const ly = car.altitude * 0.35 + aheadY * 0.65 + 0.74 + Math.sin(smoothCamPitch) * 1.1;
 const lz = car.pos[2] + cy * aim + rz * (springSwing * 0.16);
-const targetRoll = -car.driftAngle * 0.095 - (car.bank || 0) * 0.34;
+const targetRoll = -viewSlip * 0.095 - (car.bank || 0) * 0.34;
 const orbit = camOrbit && camOrbit.dist > .1;
 const entering = camMode === 'cockpit' && !car.showroom && !orbit && !handoff;
 seatTravel = Math.max(0, Math.min(1, seatTravel + (entering ? dt : -dt) / .72));
@@ -19889,7 +19911,7 @@ camRoll = 0;
 renderer.nearPlane = .25 - .20 * seat;
 const m = car.modelMat;
 const al = PV.COCKPIT_V4_ALIGN || { yOff: 0.21, zOff: -0.14 };
-const headLat = Math.max(-0.022, Math.min(0.022, -car.driftAngle * 0.032));
+const headLat = Math.max(-0.022, Math.min(0.022, -viewSlip * 0.032));
 const targetLon = Math.max(-0.016, Math.min(0.016, -0.01 * boostView + car.weightShift * 0.012));
 headLon += (targetLon - headLon) * (1 - Math.exp(-10 * dt));
 const idleVibe = Math.sin(simTime * 52.0) * 0.0005 * (1.0 - speedFrac * 0.5);
@@ -19897,7 +19919,7 @@ const ex = 0.338 + headLat, ey = 0.898 + al.yOff + idleVibe, ez = -0.260 + al.zO
 camPos[0] = m[0]*ex + m[4]*ey + m[8]*ez  + m[12];
 camPos[1] = m[1]*ex + m[5]*ey + m[9]*ez  + m[13];
 camPos[2] = m[2]*ex + m[6]*ey + m[10]*ez + m[14];
-const kx = 0.30 - car.steeringWheel * 0.17 - car.driftAngle * 1.15;
+const kx = 0.30 - car.steeringWheel * 0.17 - viewSlip * 1.15;
 const ky = 0.70 + al.yOff + Math.sin(smoothCamPitch) * 0.55, kz = 12.0;
 camLook[0] = m[0]*kx + m[4]*ky + m[8]*kz  + m[12];
 camLook[1] = m[1]*kx + m[5]*ky + m[9]*kz  + m[13];
