@@ -1075,6 +1075,14 @@
     }
   }
 
+  function cabinFit(model) {
+    const spec = competition[model];
+    if (!spec) return {shoulder:.94, roofScale:1, scaleX:1};
+    const shoulder = spec.hood - .035;
+    const roofScale = model < 3 ? (spec.roof[1][1] - shoulder - .038)/.41 : shoulder/.94 + .17;
+    return {shoulder, roofScale, scaleX:model < 3 ? (spec.width-.119)/.929 : .80};
+  }
+
   function buildRallyBodyGeo(model, wing, wide, exhaust) {
     const chaseInteriorParts = [
 
@@ -1097,15 +1105,15 @@
       // Sculpted Multi-Segment Curved Arched Carbon Instrument Binnacle Cowl (ZERO flat boxy dash hood!)
       ...[0, 1, 2, 3, 4, 5].map((bi) => {
         const a = (bi / 5) * Math.PI;
-        const bx = -0.34 - Math.cos(a) * 0.175;
+        const bx = 0.34 - Math.cos(a) * 0.175;
         const by = 0.975 + Math.sin(a) * 0.078;
         return makeBox(bx, by, 0.34, 0.075, 0.020, 0.16, 2, 0.06);
       }),
       // Co-Driver Digital Rally Tripmeter / Pace-Note Pod on Passenger Dash
-      makeBox( 0.36, 0.995, 0.36, 0.24, 0.075, 0.09, 2, -0.18),
-      makeBox( 0.36, 0.998, 0.312, 0.19, 0.048, 0.010, 5, 0),
-      makeBox( 0.30, 0.978, 0.310, 0.022, 0.012, 0.012, 4, 0),
-      makeBox( 0.36, 0.978, 0.310, 0.022, 0.012, 0.012, 9, 0),
+      makeBox(-0.36, 0.995, 0.36, 0.24, 0.075, 0.09, 2, -0.18),
+      makeBox(-0.36, 0.998, 0.312, 0.19, 0.048, 0.010, 5, 0),
+      makeBox(-0.30, 0.978, 0.310, 0.022, 0.012, 0.012, 4, 0),
+      makeBox(-0.36, 0.978, 0.310, 0.022, 0.012, 0.012, 9, 0),
       // Twin Angled Auxiliary Turbo-Boost & Oil-Temp Gauges on Center Dash Pod (vivid in 1st-person cockpit!)
       makeCylZ(-0.10, 1.005, 0.34, 0.036, 0.055, 16, 2),
       makeCylZ(-0.10, 1.005, 0.311, 0.029, 0.008, 16, 5),
@@ -1122,7 +1130,7 @@
       makeBox( 0.68, 0.92,  0.34, 0.12, 0.055, 0.04, 7, 0),     // Co-driver air vent bezel
       // Motorsport Sun-Strip Windshield Header Visor + Tubular A-Pillar Gusset Struts
       makeBox( 0.00, 1.305, 0.14, 1.32, 0.075, 0.025, 2, -0.42),
-      makeTube3D([-0.34, 0.90, 0.34], [-0.34, 0.955, 0.185], 0.024, 10, 2), // Steering column
+      makeTube3D([0.34, 0.86, 0.34], [0.34, 0.875, 0.08], 0.024, 10, 2), // Steering column
       // Center Console Switch Stack (Carbon Bezel + Illuminated Toggle Switches + Red Engine Start Button — no duplicate dash!)
       makeBox( 0.00, 0.74,  0.14, 0.18, 0.24, 0.54, 2, 0),
       makeBox( 0.04, 0.935, 0.31, 0.22, 0.105, 0.04, 2, -0.24),
@@ -1131,9 +1139,7 @@
       makeBox( 0.06, 0.955, 0.292, 0.016, 0.024, 0.016, 5, 0),  // White Fan/Wiper toggle
       makeBox( 0.10, 0.955, 0.292, 0.016, 0.024, 0.016, 7, 0),  // Brushed aluminum breaker
       makeBox( 0.04, 0.915, 0.292, 0.16, 0.012, 0.012, 7, 0),   // Switch guard bar
-      // Sequential Rally Shifter + Hydraulic Handbrake Lever
-      makeTube3D([-0.04, 0.76, 0.18], [-0.04, 0.96, 0.14], 0.012, 6, 7),
-      makeCylZ(-0.04, 0.97, 0.14, 0.022, 0.05, 8, 9),
+      // The animated sequential lever is part of the driver mesh.
       makeTube3D([ 0.05, 0.76, 0.04], [ 0.05, 0.95, -0.02], 0.011, 6, 7),
       makeCylZ( 0.05, 0.96, -0.02, 0.018, 0.045, 8, 2),
       // Interior Rearview Mirror + Windshield Header Trim + Tubular Interior A-Pillar Roll-Cage Gussets
@@ -1147,7 +1153,7 @@
       ]),
       // Digital RALLY Driver Instrument Cluster Screen (facing -Z toward driver, U flipped so left->right reads unmirrored!)
       {
-        positions: [-0.46,0.925,0.31, -0.22,0.925,0.31, -0.22,1.020,0.33, -0.46,1.020,0.33],
+        positions: [0.22,0.925,0.31, 0.46,0.925,0.31, 0.46,1.020,0.33, 0.22,1.020,0.33],
         normals:   [0,0.25,-0.97, 0,0.25,-0.97, 0,0.25,-0.97, 0,0.25,-0.97],
         uvs:       [1,1, 0,1, 0,0, 1,0],
         attrs:     [12,0,0, 12,0,0, 12,0,0, 12,0,0],
@@ -1163,18 +1169,18 @@
       makeBox( 1.04, 0.97, 0.40, 0.17, 0.10, 0.12, 0, 0),
       ] : []),
       // === CHASE-ONLY INTERIOR ROLL-CAGE & BUCKET SEATS (prevents blocking 1st-person CockpitV4 camera!) ===
-      makeTube3D([-0.50, 0.62, -0.42], [-0.48, 1.28, -0.44], 0.032, 8, 11),
-      makeTube3D([ 0.50, 0.62, -0.42], [ 0.48, 1.28, -0.44], 0.032, 8, 11),
-      makeTube3D([-0.48, 1.28, -0.44], [ 0.48, 1.28, -0.44], 0.032, 8, 11),
-      makeTube3D([-0.48, 1.26, -0.44], [ 0.48, 0.90, -1.32], 0.028, 8, 9),
-      makeTube3D([ 0.48, 1.26, -0.44], [-0.48, 0.90, -1.32], 0.028, 8, 9),
-      makeTube3D([-0.48, 1.26, -0.44], [-0.52, 0.90, -1.32], 0.026, 8, 11),
-      makeTube3D([ 0.48, 1.26, -0.44], [ 0.52, 0.90, -1.32], 0.026, 8, 11),
-      makeTube3D([-0.50, 0.92, -0.44], [ 0.50, 0.92, -0.44], 0.026, 8, 9),
-      makeBox(-0.34, 0.96, -0.14, 0.36, 0.48, 0.14, 2, 0.16),
-      makeBox( 0.34, 0.96, -0.14, 0.36, 0.48, 0.14, 2, 0.16),
-      makeBox(-0.34, 1.18, -0.18, 0.24, 0.12, 0.12, 9, 0.10),
-      makeBox( 0.34, 1.18, -0.18, 0.24, 0.12, 0.12, 9, 0.10),
+      makeTube3D([-0.50, 0.62, -0.77], [-0.48, 1.28, -0.80], 0.032, 8, 11),
+      makeTube3D([ 0.50, 0.62, -0.77], [ 0.48, 1.28, -0.80], 0.032, 8, 11),
+      makeTube3D([-0.48, 1.28, -0.80], [ 0.48, 1.28, -0.80], 0.032, 8, 11),
+      makeTube3D([-0.48, 1.26, -0.80], [ 0.48, 0.90, -1.32], 0.028, 8, 9),
+      makeTube3D([ 0.48, 1.26, -0.80], [-0.48, 0.90, -1.32], 0.028, 8, 9),
+      makeTube3D([-0.48, 1.26, -0.80], [-0.52, 0.90, -1.32], 0.026, 8, 11),
+      makeTube3D([ 0.48, 1.26, -0.80], [ 0.52, 0.90, -1.32], 0.026, 8, 11),
+      makeTube3D([-0.50, 0.92, -0.80], [ 0.50, 0.92, -0.80], 0.026, 8, 9),
+      makeBox(-0.34, 0.894, -0.644, 0.36, 0.476, 0.11, 2, -0.15),
+      makeBox( 0.34, 0.894, -0.644, 0.36, 0.476, 0.11, 2, -0.15),
+      makeBox(-0.34, 1.124, -0.687, 0.23, 0.134, 0.107, 2, -0.10),
+      makeBox( 0.34, 1.124, -0.687, 0.23, 0.134, 0.107, 2, -0.10),
       // Exterior cabin A-pillars & roof scoops (chase-only so 1st-person CockpitV4 A-pillars & header sky stay 100% clean)
       ...(model === 0 ? [-1, 1].flatMap((s) => [
         makeTube3D([s * 0.89, 0.89,  0.54], [s * 0.66, 1.35,  0.10], 0.048, 8, 0),
@@ -1193,9 +1199,7 @@
       // Fit the cage and seats between the belt and roof, including the
       // low GT headliner. The top of the front screen follows the A pillar.
       const spec = competition[model];
-      const shoulder = spec.hood - 0.035;
-      const roofScale = model < 3 ? (spec.roof[1][1] - shoulder - 0.038)/0.41 : shoulder/0.94 + 0.17;
-      const scaleX = model < 3 ? (spec.width-0.119)/0.929 : 0.80;
+      const { shoulder, roofScale, scaleX } = cabinFit(model);
       for (const p of chaseInteriorParts) {
         for (let i=0;i<p.positions.length;i+=3) {
           p.positions[i] *= scaleX;
@@ -1453,49 +1457,6 @@
     ]);
   }
 
-  // Deep-Dish RALLY Suede Steering Wheel with 3 Anodized Spokes & Top Center Marker (rotates around local Z!)
-  function buildSteerWheelGeo() {
-    const parts = [];
-    // Seamless closed 3D torus rim (zero gaps, zero clipping spikes)
-    const uSegs = 32, vSegs = 10, R = 0.150, rTube = 0.0165, zOff = 0.032;
-    const tPos = [], tNrm = [], tUv = [], tAttr = [], tIdx = [];
-    for (let i = 0; i <= uSegs; i++) {
-      const u = (i % uSegs) / uSegs * Math.PI * 2;
-      const cu = Math.cos(u), su = Math.sin(u);
-      const isTopStripe = (i >= 7 && i <= 9); // 12 o'clock red rally centering stripe
-      const matId = isTopStripe ? 9 : 2;
-      for (let j = 0; j <= vSegs; j++) {
-        const v = (j % vSegs) / vSegs * Math.PI * 2;
-        const cv = Math.cos(v), sv = Math.sin(v);
-        const rad = R + rTube * cv;
-        tPos.push(cu * rad, su * rad, zOff + rTube * sv);
-        tNrm.push(cu * cv, su * cv, sv);
-        tUv.push(i / uSegs, j / vSegs);
-        tAttr.push(matId, 0, 0);
-      }
-    }
-    const stride = vSegs + 1;
-    for (let i = 0; i < uSegs; i++) {
-      for (let j = 0; j < vSegs; j++) {
-        const a = i * stride + j, b = (i + 1) * stride + j;
-        tIdx.push(a, b, a + 1, a + 1, b, b + 1);
-      }
-    }
-    parts.push({ positions: tPos, normals: tNrm, uvs: tUv, attrs: tAttr, indices: tIdx });
-    // 3 sculpted brushed-aluminum spokes + cylindrical central hub + rally horn cap + metallic shift paddles + rotary thumb dials!
-    parts.push(makeTube3D([0, 0, 0.016], [-R * 0.92, -0.018, 0.032], 0.013, 8, 7));
-    parts.push(makeTube3D([0, 0, 0.016], [ R * 0.92, -0.018, 0.032], 0.013, 8, 7));
-    parts.push(makeTube3D([0, 0, 0.016], [0, -R * 0.92, 0.032], 0.013, 8, 7));
-    parts.push(makeCylZ(0, 0, 0.016, 0.044, 0.032, 16, 2));   // Cylindrical suede/carbon center hub
-    parts.push(makeCylZ(0, 0, 0.000, 0.024, 0.010, 16, 9));   // Circular red RALLY horn emblem
-    parts.push(makeCylZ(-0.078, -0.012, 0.022, 0.010, 0.012, 10, 4)); // Left amber rotary map dial
-    parts.push(makeCylZ( 0.078, -0.012, 0.022, 0.010, 0.012, 10, 5)); // Right white diff-bias dial
-    // Brushed aluminum sequential shift paddles behind spokes
-    parts.push(makeBox(-0.095, 0.022, 0.046, 0.032, 0.075, 0.006, 7, 0));
-    parts.push(makeBox( 0.095, 0.022, 0.046, 0.032, 0.075, 0.006, 7, 0));
-    return mergeParts(parts);
-  }
-
   // 3x Precision RALLY Gravel Rally Wheel (32-segment beveled tire, 12-spoke twin-alloy rim, slotted brake rotor & red caliper)
   function buildWheelGeo(compound = 0) {
     const pos = [], nrm = [], uv = [], attrs = [], idx = [];
@@ -1654,14 +1615,12 @@
       this.wiperMesh = PV.createMesh(gl, buildWiperGeo());
       const bounds = makeBox(0, 0, -0.5, 2, 2, 1, 2);
       this.jetMesh = PV.createMesh(gl, { positions: bounds.positions, indices: bounds.indices });
-      this.steerWheelMesh = PV.createMesh(gl, buildSteerWheelGeo());
       this.cockpitV4 = PV.CockpitV4 ? new PV.CockpitV4(gl) : null;
       this.cabinWipers = this.cockpitV4 && fitWipers(this.cockpitV4.windshield);
 
       this.modelMat = PV.M4.create();
       this.wheelMat = PV.M4.create();
       this.wiperMat = PV.M4.create();
-      this.steerWheelMat = PV.M4.create();
       this._tmpMat = PV.M4.create(); // Pre-allocated scratch matrix (zero per-frame GC churn!)
       this.wheelFrame = PV.M4.create();
       this.dashCanvas = document.createElement('canvas');
@@ -1701,6 +1660,14 @@
           for (const buffer of prev.bufs) gl.deleteBuffer(buffer);
         }
       }
+      // The cockpit faces -Z. Match its occupant and controls to this shell's
+      // seat centre and headliner without stretching the helmet on tall bodies.
+      const {shoulder,roofScale,scaleX} = cabinFit(model);
+      const sy = Math.min(1.1,roofScale);
+      const align = PV.COCKPIT_V4_ALIGN;
+      this.driverMount = PV.M4.create();
+      const y = shoulder + .32*roofScale - (1.26-align.yOff)*sy;
+      PV.M4.fromTRS(this.driverMount,[0,y,align.zOff],Math.PI,0,0,scaleX,sy,1);
       this.modelId = model;
       this.wingId = wing;
       this.wideId = wide;
@@ -2244,9 +2211,11 @@
       this.shiftTarget = 0;
       this.shiftElapsed = 1;
       this.shiftLoad = 0;
+      this.cockpitV4?.driver.reset();
     }
 
     _engage(gear) {
+      this.cockpitV4?.driver.select(gear - this.gear);
       this.shiftFromRPM = PV.engineRPM(this, this.gear);
       this.gear = gear;
       this.shiftElapsed = 0;
@@ -2260,6 +2229,7 @@
       // drive or turn into a delayed shift when the car reaches speed.
       if (delta > 0 && this.vLong < MANUAL_MIN_KMH[next] * PV.getGearbox(this).speed / 3.6) return;
       this.shiftFromRPM = PV.engineRPM(this, this.gear);
+      this.cockpitV4?.driver.select(delta);
       this.shiftTarget = next;
       this.shiftDuration = delta > 0 ? 0.30 : 0.24;
       this.shiftElapsed = 0;
@@ -2277,6 +2247,7 @@
     }
 
     _updateGearbox(dt, throttle, reverse) {
+      this.cockpitV4?.driver.step(dt, reverse, this);
       this.shiftElapsed = Math.min(1, this.shiftElapsed + dt);
       if (reverse) {
         this.gear = 1;
@@ -3162,14 +3133,9 @@
           gl.bindVertexArray(this.chaseInteriorMesh.vao);
           gl.drawElements(gl.TRIANGLES, this.chaseInteriorMesh.count, this.chaseInteriorMesh.indexType, 0);
         }
-        if (this.steerWheelMesh) {
-          const localSW = this._tmpMat;
-          const wheelAngle = this.steeringWheel;
-          PV.M4.fromTRS(localSW, [-0.34, 0.96, 0.14], 0, -0.22, wheelAngle, 0.92, 0.92, 0.92);
-          PV.M4.multiply(this.steerWheelMat, this.modelMat, localSW);
-          gl.uniformMatrix4fv(cp.u.uModel, false, this.steerWheelMat);
-          gl.bindVertexArray(this.steerWheelMesh.vao);
-          gl.drawElements(gl.TRIANGLES, this.steerWheelMesh.count, this.steerWheelMesh.indexType, 0);
+        if (this.cockpitV4) {
+          this.cockpitV4.drawExterior(renderer, this, time);
+          gl.useProgram(cp.prog);
         }
       }
 

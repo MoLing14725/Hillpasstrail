@@ -295,12 +295,12 @@
   }
   PV.startWeather();
 
-  // High-Fidelity Quality Presets (4096 soft shadows, dense multi-species foliage, long vista)
+  // Graphics presets share the same shadow and lens limits as the settings menu.
   PV.QUALITY_PRESETS = {
-    low:     { label: 'LOW',      dpr: 0.75, shadowSize: 1024, msaa: 0, bloom: true,  kuwahara: false, ssr: false, lensQuality: 1, grassDensity: 0.55, rainScale: 0.55, fogNear: 42, fogFar: 580 },
-    med:     { label: 'MED',      dpr: 1.00, shadowSize: 1536, msaa: 2, bloom: true,  kuwahara: false, ssr: false, lensQuality: 1, grassDensity: 0.80, rainScale: 0.85, fogNear: 42, fogFar: 680 },
-    high:    { label: 'ULTRA',    dpr: 1.00, shadowSize: 2048, msaa: 4, bloom: true,  kuwahara: false, ssr: true, lensQuality: 2, grassDensity: 1.00, rainScale: 1.15, fogNear: 46, fogFar: 920 },
-    xultra: { label: 'XULTRA',   dpr: 1.00, shadowSize: 4096, msaa: 4, bloom: true,  kuwahara: false, ssr: true, lensQuality: 3, grassDensity: 1.00, rainScale: 1.25, fogNear: 48, fogFar: 980 },
+    low:     { label: 'LOW',      dpr: 0.75, shadowSize:  256, msaa: 0, bloom: true, ssr: false, lensQuality: 1, grassDensity: 0.55, rainScale: 0.55, fogNear: 42, fogFar: 580 },
+    med:     { label: 'MED',      dpr: 1.00, shadowSize:  512, msaa: 2, bloom: true, ssr: false, lensQuality: 1, grassDensity: 0.80, rainScale: 0.85, fogNear: 42, fogFar: 680 },
+    high:    { label: 'ULTRA',    dpr: 1.00, shadowSize: 1024, msaa: 4, bloom: true, ssr: true, lensQuality: 2, grassDensity: 1.00, rainScale: 1.15, fogNear: 46, fogFar: 920 },
+    xultra: { label: 'XULTRA',   dpr: 1.00, shadowSize: 1024, msaa: 4, bloom: true, ssr: true, lensQuality: 2, grassDensity: 1.00, rainScale: 1.25, fogNear: 48, fogFar: 980 },
   };
 
   // Unified 6-Speed Sequential Rally Gearbox Telemetry (keeps Cockpit LCD, Wheel OLED, HUD & Spatial Audio 100% phase-locked!)

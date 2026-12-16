@@ -514,6 +514,8 @@
   .mg-row.full { grid-column: span 2; }
   .mg-lbl { font-size: 11.5px; font-weight: 900; letter-spacing: 0.5px; color: #0b0d11; white-space: nowrap; }
   .mg-slider-wrap { display: flex; align-items: center; gap: 10px; flex: 1; justify-content: flex-end; max-width: 240px; }
+  #fhPanelGraphics .mg-slider-wrap { max-width: none; min-width: 0; }
+  #fhPanelGraphics .mg-slider { min-width: 0; }
   .mg-slider {
     -webkit-appearance: none; appearance: none; width: 100%; height: 6px;
     background: #d8d5ce; border: 1.5px solid #0b0d11; outline: none; cursor: pointer;
@@ -1539,11 +1541,11 @@
         <div class="mg-preset-grid" id="fhQualGrid">
           <button class="mg-card" data-qual="low">
             <div class="mg-card-top"><span class="mg-card-name" data-qname="low">LOW</span><span class="mg-card-badge">0.75x</span></div>
-            <div class="mg-card-desc" data-qdesc="low">Lightweight shadows &amp; fast mode</div>
+            <div class="mg-card-desc" data-qdesc="low">256px shadows • High FPS</div>
           </button>
           <button class="mg-card" data-qual="med">
             <div class="mg-card-top"><span class="mg-card-name" data-qname="med">MED</span><span class="mg-card-badge">1.00x</span></div>
-            <div class="mg-card-desc" data-qdesc="med">2x MSAA &amp; 1536px soft shadows</div>
+            <div class="mg-card-desc" data-qdesc="med">2x MSAA • 512px shadows</div>
           </button>
           <button class="mg-card" data-qual="high">
             <div class="mg-card-top"><span class="mg-card-name" data-qname="high">ULTRA</span><span class="mg-card-badge">1.00x</span></div>
@@ -1551,11 +1553,11 @@
           </button>
           <button class="mg-card selected" data-qual="xultra">
             <div class="mg-card-top"><span class="mg-card-name" data-qname="xultra">XULTRA</span><span class="mg-card-badge">1.00x</span></div>
-            <div class="mg-card-desc" data-qdesc="xultra">4K shadows, full SSR &amp; max optics</div>
+            <div class="mg-card-desc" data-qdesc="xultra">1024px shadows • Full SSR</div>
           </button>
         </div>
         <div class="mg-ctrl-grid">
-          <div class="mg-row">
+          <div class="mg-row full">
             <span class="mg-lbl" id="lblOptDpr">RENDER SCALE</span>
             <div class="mg-slider-wrap">
               <input class="mg-slider" id="optDpr" type="range" min="50" max="150" step="5" value="100" />
@@ -1565,27 +1567,22 @@
           <div class="mg-row">
             <span class="mg-lbl" id="lblOptShadow">SHADOW MAP</span>
             <div class="mg-seg" id="optShadowSeg">
-              <button class="mg-seg-btn" data-shadow="1024">1K</button>
-              <button class="mg-seg-btn" data-shadow="2048">2K</button>
-              <button class="mg-seg-btn on" data-shadow="4096">4K</button>
+              <button class="mg-seg-btn" data-shadow="256">256</button>
+              <button class="mg-seg-btn" data-shadow="512">512</button>
+              <button class="mg-seg-btn on" data-shadow="1024">1024</button>
             </div>
-          </div>
-          <div class="mg-row">
-            <span class="mg-lbl" id="lblOptSsr">WET SSR REFLECTION</span>
-            <button class="mg-toggle on" id="optSsr">ON</button>
-          </div>
-          <div class="mg-row">
-            <span class="mg-lbl" id="lblOptKuw">PAINTERLY KUWAHARA</span>
-            <button class="mg-toggle on" id="optKuw">ON</button>
           </div>
           <div class="mg-row">
             <span class="mg-lbl" id="lblOptLens">LENS OPTICS</span>
             <div class="mg-seg" id="optLensSeg">
               <button class="mg-seg-btn" data-lens="0">OFF</button>
               <button class="mg-seg-btn" data-lens="1">LOW</button>
-              <button class="mg-seg-btn" data-lens="2">HIGH</button>
-              <button class="mg-seg-btn on" data-lens="3">MAX</button>
+              <button class="mg-seg-btn on" data-lens="2">HIGH</button>
             </div>
+          </div>
+          <div class="mg-row">
+            <span class="mg-lbl" id="lblOptSsr">WET SSR REFLECTION</span>
+            <button class="mg-toggle on" id="optSsr">ON</button>
           </div>
           <div class="mg-row">
             <span class="mg-lbl" id="lblOptBloom">HDR BLOOM</span>
@@ -1758,7 +1755,7 @@
       <span><span class="mg-k">M</span><span id="fhFootMute">MUTE</span></span>
       <span><span class="mg-k">V</span><span id="fhFootView">CAMERA</span></span>
     </div>
-    <div id="fhFootStatus">WEBGL2 CEL×REALISTIC RALLY ENGINE // V7</div>
+    <div id="fhFootStatus">WEBGL2 RALLY ENGINE // V7</div>
   </div>
 </div>
 <script>

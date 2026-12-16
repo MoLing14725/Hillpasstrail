@@ -25,7 +25,7 @@
     wheelRadius: 0.160,
     dashDisplay: [-0.34, 0.728, -0.425],
     tunnelTopY: 0.245,
-    shifterPos: [0.015, 0.245, -0.17],
+    shifterPos: [-0.026, 0.245, -0.206],
     handbrakePos: [0.105, 0.245, -0.06],
     tabletPos: [0.285, 0.585, -0.355],
     cageMainR: 0.023,
@@ -1168,25 +1168,298 @@
     g.addCylinder(0.036, 0.038, 0.055, 18, [0, 0, -0.082], [Math.PI / 2, 0, 0], 6);
     g.addCylinder(0.040, 0.040, 0.016, 18, [0, 0, -0.095], [Math.PI / 2, 0, 0], 11);
 
-    return { solidGeo: g.toData(), decalGeo: d.toData(), oledGeo: oled.toData() };
+    return { solid: g, decalGeo: d.toData(), oledGeo: oled.toData() };
   }
 
-  function buildShifterAndHandbrakeData() {
-    const sh = new GeoBuilder();
-    sh.addCylinder(0.0065, 0.008, 0.21, 12, [0, 0.105, 0], null, 6);
-    sh.addLathe([
-      [0.008, 0.000], [0.012, 0.010], [0.015, 0.040], [0.019, 0.082],
-      [0.0195, 0.102], [0.016, 0.114], [0.009, 0.118], [0.000, 0.119],
-    ], 18, [0, 0.195, 0], null, 7);
-    sh.addCylinder(0.0085, 0.009, 0.004, 14, [0, 0.314, 0], null, 6);
-    sh.addCylinder(0.0062, 0.0062, 0.005, 14, [0, 0.317, 0], null, 10);
-
+  function buildHandbrakeData() {
     const hb = new GeoBuilder();
     hb.addBox(0.012, 0.145, 0.018, [0, 0.072, 0], null, 6);
     hb.addCylinder(0.0155, 0.0145, 0.125, 16, [0, 0.185, 0], null, 3);
     hb.addCylinder(0.014, 0.0155, 0.014, 14, [0, 0.252, 0], null, 6);
 
-    return { shifterGeo: sh.toData(), handbrakeGeo: hb.toData() };
+    return hb.toData();
+  }
+
+  // Rigid parts share one indexed buffer. The third attribute encodes -(joint+1)
+  // for animated vertices, leaving all ordinary cabin materials untouched.
+  const WHEEL = 0, LEVER = 1, LEFT_ARM = 2, RIGHT_ARM = 5, FINGERS = 8, SUIT = 9, HELMET = 10;
+  const NAVY = 21, ORANGE = 22, IVORY = 23, RUBBER = 24, VISOR = 25, SHELL = 26, GLOVE = 27;
+  const ARM_LENGTH = 0.295, FOREARM_LENGTH = 0.269;
+  const LEVER_BASE = [C.shifterPos[0], C.tunnelTopY + 0.032, C.shifterPos[2]];
+  const GRIP_HEIGHT = 0.406;
+
+  function buildDriverMesh(gl, g) {
+    let start = 0;
+    function finishPart(joint) {
+      for (let i = start + 2; i < g.col.length; i += 3) g.col[i] = -(joint + 1);
+      start = g.col.length;
+    }
+    finishPart(WHEEL);
+    // Tall sequential lever. The hand follows a point on the grip, not the tip.
+    g.addLathe([[.014,0],[.011,.07],[.007,.325],[.014,.35],[.013,.365]], 12, null, null, 7);
+    g.addLathe([[.014,.345],[.019,.36],[.018,.398],[.021,.447],[.018,.458],[0,.459]], 16, null, null, RUBBER);
+    g.addCylinder(.021,.022,.008,16,[0,.447,0],null,ORANGE);
+    g.addCylinder(.013,.016,.004,16,[0,.459,0],null,7);
+    g.addCylinder(.009,.009,.005,12,[0,.461,0],null,10);
+    finishPart(LEVER);
+
+    // Elliptical sections for fabric, padded palms and the helmet shell.
+    function loft(profile, depth, at, mat, n = 12, rot = null) {
+      const first = g.pos.length;
+      g.addLathe(profile, n, null, null, mat);
+      for (let i = first; i < g.pos.length; i += 3) {
+        const p = g._xformPt([g.pos[i], g.pos[i+1], g.pos[i+2]*depth], at, rot);
+        const normal = g._xformNrm([g.nrm[i], g.nrm[i+1], g.nrm[i+2]/depth], rot);
+        for (let k = 0; k < 3; k++) { g.pos[i+k] = p[k]; g.nrm[i+k] = normal[k]; }
+      }
+    }
+    function pad(x,y,z,rx,ry,rz,mat,rot) {
+      loft([[0,-ry],[rx*.76,-ry*.73],[rx,0],[rx*.76,ry*.73],[0,ry]], rz/rx, [x,y,z], mat, 10, rot);
+    }
+    // Transition from the curled knuckles to the wrist, sweeping oval
+    // sections along Z. A continuous surface keeps the sewn panels intact.
+    function glove(s) {
+      // Z, centre X/Y, X/Y radii
+      const rings = [
+        [-.011,.032, .001,.001,.001],[-.007,.033,.001,.014,.036],
+        [.006,.030,.002,.023,.045],[.023,.022,.001,.033,.049],
+        [.038,.021,-.004,.036,.048],[.056,.024,-.015,.034,.044],
+        [.071,.030,-.032,.033,.038],[.081,.038,-.047,.031,.031],
+        [.084,.038,-.047,.001,.001],
+      ];
+      const n = 16;
+      for (let j=0; j<rings.length; j++) {
+        const [z,x,y,w,h] = rings[j];
+        const a = rings[Math.max(0,j-1)], b = rings[Math.min(rings.length-1,j+1)];
+        const dz = b[0]-a[0];
+        for (let i=0; i<n; i++) {
+          const phi = i*Math.PI*2/n, c = Math.cos(phi), t = s*Math.sin(phi);
+          const nx = c/w, ny = t/h;
+          const nz = -(nx*(b[1]-a[1]+c*(b[3]-a[3]))+ny*(b[2]-a[2]+t*(b[4]-a[4])))/dz;
+          const r = 1/Math.hypot(nx,ny,nz);
+          const v = g.pos.length/3;
+          g.pos.push(s*(x+w*c),y+h*t,z);
+          g.nrm.push(s*nx*r,ny*r,nz*r);
+          g.uv.push(c,t);
+          g.col.push(GLOVE,0,1);
+          if (j>0) {
+            const u = i+1===n ? v+1-n : v+1;
+            g.idx.push(v-n,u-n,v,v,u-n,u);
+          }
+        }
+      }
+    }
+    for (const side of [-1,1]) {
+      const arm = side < 0 ? LEFT_ARM : RIGHT_ARM;
+      // Upper arm and gathered sleeve, with overlapping rounded elbow joints.
+      g.addLathe([[0,-.056],[.052,-.035],[.066,.012],[.065,.08],[.053,.19],
+        [.056,.211],[.049,.229],[.052,.254],[.049,ARM_LENGTH],[0,.314]],12,null,null,NAVY);
+      g.addCylinder(.064,.066,.020,12,[0,.097,0],null,ORANGE);
+      g.addCylinder(.061,.062,.008,12,[0,.119,0],null,IVORY);
+      finishPart(arm);
+      g.addLathe([[0,-.043],[.037,-.029],[.05,.003],[.053,.059],[.047,.093],
+        [.050,.108],[.046,.123],[.048,.13],[.041,.174],[.039,.195],[0,.213]],12,null,null,NAVY);
+      g.addLathe([[.041,.137],[.048,.145],[.049,.162],[.042,.203],[.036,.23],
+        [.035,FOREARM_LENGTH],[.03,.27],[0,.277]],16,null,null,RUBBER);
+      g.addCylinder(.048,.050,.016,16,[0,.165,0],null,ORANGE);
+      g.addCylinder(.046,.047,.005,16,[0,.181,0],null,IVORY);
+      g.addCylinder(.039,.042,.014,16,[0,.219,0],null,NAVY);
+      g.addCylinder(.037,.038,.005,16,[0,.234,0],null,ORANGE);
+      finishPart(arm+1);
+
+      // Each glove is authored about the centreline of a 35 mm rim.
+      // Wrist gusset, palm, knuckle guards, wrapped thumb and four curled fingers.
+      const s = side;
+      glove(s);
+      for (let i=0; i<4; i++) {
+        const y = .031-i*.021, x = .034-Math.abs(i-1)*.002;
+        pad(s*x,y,.004,.017,.012,.019,i===0 ? ORANGE : RUBBER);
+      }
+      // A folded thumb, with the base under the gusset and a soft tip
+      // curled against the inside of the rim.
+      pad(0,.001,.035,.023,.033,.022,RUBBER,[-.38,0,s*.32]);
+      g.addTubePath([[s*.006,-.004,.039],[-s*.013,.011,.035],
+        [-s*.022,.028,.023],[-s*.025,.037,.008]],.014,7,10,RUBBER);
+      pad(-s*.025,.038,.008,.014,.014,.014,RUBBER);
+      pad(-s*.017,.024,.033,.013,.019,.008,NAVY,[-.66,0,s*.38]);
+      finishPart(arm+2);
+      for (let i=0; i<4; i++) {
+        const y = .031 - i*.021, r = i===3 ? .009 : .0105;
+        g.addTubePath([[s*.038,y,.009],[s*.029,y,-.013],[s*.012,y,-.027],
+          [-s*.009,y,-.026],[-s*.021,y,-.013]],r,8,8,i===0 ? NAVY : RUBBER);
+        pad(-s*.021,y,-.013,r,r,r,RUBBER);
+      }
+      finishPart(side === 1 ? FINGERS : arm+2);
+    }
+    // Stop the cockpit draw here so the camera can enter the driver's eye
+    // point without intersecting the helmet, belts or seat.
+    const cockpitCount = g.idx.length;
+    loft([[.118,.298],[.152,.37],[.138,.492],[.179,.649],[.177,.706],
+      [.133,.739],[.068,.766],[0,.773]],.63,[0,0,.354],NAVY,16, [.10,0,0]);
+    loft([[.085,.708],[.096,.744],[.079,.789],[.072,.858]],.94,[0,0,.362],RUBBER);
+    for (const s of [-1,1]) {
+      // Seated legs, over-shoulder harness and metal cam locks.
+      g.addTubePath([[s*.079,.369,.36],[s*.097,.389,.11],[s*.102,.423,-.129],
+        [s*.105,.263,-.295],[s*.104,.123,-.474]],.075,10,10,NAVY);
+      pad(s*.106,.084,-.523,.056,.053,.126,RUBBER);
+      g.addBox(.052,.275,.018,[s*.081,.595,.312],[-.12,0,-s*.24],ORANGE);
+      g.addBox(.054,.021,.021,[s*.086,.622,.303],[-.12,0,-s*.24],6);
+      g.addBox(.052,.021,.153,[s*.111,.735,.388],[.095,0,0],ORANGE);
+    }
+    g.addCylinder(.038,.038,.018,12,[0,.465,.296],[Math.PI/2,0,0],6);
+    finishPart(SUIT);
+
+    // Full-face rally helmet, smoked visor, brow band, chin vents and pivot hardware.
+    loft([[0,-.128],[.095,-.125],[.121,-.090],[.132,-.018],[.132,.056],
+      [.116,.101],[.081,.129],[.042,.141],[0,.144]],1.10,[0,0,.005],SHELL,24);
+    loft([[.095,-.132],[.111,-.125],[.12,-.102],[.124,-.084]],1.13,[0,0,-.014],NAVY,24);
+    loft([[.122,-.095],[.125,-.082]],1.14,[0,0,-.014],ORANGE,24);
+    loft([[.116,-.081],[.122,-.044],[.12,-.024]],1.12,[0,0,-.031],SHELL,24);
+    loft([[.108,-.045],[.127,-.026],[.133,.010],[.132,.06],[.123,.07]],1.07,[0,0,-.027],VISOR,24);
+    loft([[.135,.053],[.133,.066],[.126,.077]],1.09,[0,0,-.022],ORANGE,24);
+    for (const s of [-1,1]) {
+      const x = s*.133;
+      g.addCylinder(.025,.025,.014,12,[x,.014,-.022],[0,0,Math.PI/2],RUBBER);
+      g.addCylinder(.013,.013,.016,12,[x,.014,-.022],[0,0,Math.PI/2],7);
+      g.addTubePath([[x,.024,.005],[s*.116,.044,.074],[s*.082,.035,.116],
+        [s*.038,.013,.145],[0,.011,.149]],.013,9,8,ORANGE);
+      g.addTubePath([[s*.04,.074,-.118],[s*.045,.128,-.055],[s*.044,.14,.015],
+        [s*.05,.113,.084],[s*.081,.042,.108]],.012,10,8,NAVY);
+    }
+    for (let i=0; i<3; i++) g.addBox(.066-i*.007,.006,.01,[0,-.047-i*.012,-.164],null,RUBBER);
+    finishPart(HELMET);
+    const mesh = PV.createMesh(gl,g.toData());
+    mesh.cockpitCount = cockpitCount;
+    return mesh;
+  }
+
+  function smooth(x) {
+    x = Math.max(0, Math.min(1, x));
+    return x*x*(3-2*x);
+  }
+
+  // Map a sleeve's +Y axis to the joint line. Its cross section is circular,
+  // so the reference axis can be chosen for numerical stability at full lock.
+  function sleeve(m, a, b, length) {
+    const dx = b[0]-a[0], dy = b[1]-a[1], dz = b[2]-a[2];
+    const d = Math.hypot(dx,dy,dz);
+    const x = dx/d, y = dy/d, z = dz/d;
+    const ref = Math.abs(y) < .96 ? 1 : 0;
+    const nx = ref ? z : -y, ny = ref ? 0 : x, nz = ref ? -x : 0;
+    const r = 1/Math.hypot(nx,ny,nz);
+    m[0] = nx*r; m[1] = ny*r; m[2] = nz*r;
+    m[4] = dx/length; m[5] = dy/length; m[6] = dz/length;
+    m[8] = m[1]*z-m[2]*y; m[9] = m[2]*x-m[0]*z; m[10] = m[0]*y-m[1]*x;
+    m[12] = a[0]; m[13] = a[1]; m[14] = a[2]; m[15] = 1;
+  }
+
+  class RallyDriver {
+    constructor(gl, wheel) {
+      this.mesh = buildDriverMesh(gl,wheel);
+      this.pose = new Float32Array((HELMET+1)*16);
+      this.joints = Array.from({length:HELMET+1}, (_,i) => this.pose.subarray(i*16,i*16+16));
+      this.head = new Float32Array(3);
+      this.grip = new Float32Array(3);
+      this.shoulder = new Float32Array(3);
+      this.elbow = new Float32Array(3);
+      this.wrist = new Float32Array(3);
+      this.pivot = new Float32Array(3);
+      PV.M4.fromTRS(this.joints[SUIT], [C.driverX,0,0], 0,0,0,1,1,1);
+      this.reset();
+    }
+    reset() {
+      this.age = 1;
+      this.direction = this.reach = this.stroke = this.startReach = this.startStroke = 0;
+      this.reverse = false;
+      this.look = this.nod = 0;
+    }
+    select(delta) {
+      // A quick second shift starts from the current hand position.
+      this.startReach = this.reach;
+      this.startStroke = this.stroke;
+      this.direction = Math.sign(delta);
+      this.age = 0;
+    }
+    step(dt, reverse, car) {
+      // Follow the bend with the helmet more slowly than the steering rack.
+      const follow = 1 - Math.exp(-9*dt);
+      this.look += (-.115*car.steeringWheel - .18*car.driftAngle - this.look)*follow;
+      this.nod += (car.weightShift - this.nod)*follow;
+      if (reverse !== this.reverse) {
+        this.reverse = reverse;
+        this.select(reverse ? -1 : 1);
+      }
+      if (this.age >= .43) return;
+      this.age += dt;
+      const t = this.age;
+      const approach = smooth(t/.105);
+      this.reach = (this.startReach + (1-this.startReach)*approach) * (1-smooth((t-.242)/.188));
+      // Pull for an upshift, push for a downshift, then follow the spring back.
+      this.stroke = this.startStroke * (1-approach) +
+        this.direction * smooth((t-.105)/.060) * (1-smooth((t-.165)/.077));
+    }
+    update(car) {
+      const steer = -car.steeringWheel;
+      PV.M4.fromTRS(this.joints[WHEEL], C.wheelCenter, 0,C.wheelTiltX,steer,1,1,1);
+      this.leverTilt = .045 + this.stroke*.137;
+      PV.M4.fromTRS(this.joints[LEVER], LEVER_BASE, 0,this.leverTilt,-.04,1,1,1);
+      const head = this.head;
+      const look = this.look;
+      const bump = car.landingImpact * Math.exp(-car.landingAge*9) * Math.sin(33*car.landingAge);
+      head[0] = C.driverX - .054*look;
+      head[1] = .905 - .022*bump;
+      head[2] = .309 + .016*this.nod;
+      PV.M4.fromTRS(this.joints[HELMET], head, look, -.055+.075*this.nod-.12*bump, .25*look,1,1,1);
+      this.arm(LEFT_ARM,-1,steer,0);
+      this.arm(RIGHT_ARM,1,steer,this.reach);
+    }
+    arm(bone,side,steer,reach) {
+      // Track the rim exactly near centre. At large lock feed it through the
+      // gloves instead of crossing both arms through the dash and one another.
+      const turn = side*steer;
+      const arc = turn > .48 ? .48+.18*Math.tanh((turn-.48)/.18) :
+                  turn < -.87 ? -.87+.35*Math.tanh((turn+.87)/.35) : turn;
+      const angle = side*(.125+arc);
+      const x = side*C.wheelRadius*Math.cos(angle), y = side*C.wheelRadius*Math.sin(angle);
+      const lever = this.joints[LEVER], grip = this.grip;
+      const lift = 4*reach*(1-reach);
+      grip[0] = C.wheelCenter[0] + x;
+      grip[1] = C.wheelCenter[1] + y*Math.cos(C.wheelTiltX);
+      grip[2] = C.wheelCenter[2] + y*Math.sin(C.wheelTiltX);
+      for (let k=0; k<3; k++) grip[k] += reach*(lever[12+k]+GRIP_HEIGHT*lever[4+k]-grip[k]);
+      grip[1] += .026*lift;
+      grip[2] += .055*lift;
+      const hand = this.joints[bone+2];
+      PV.M4.fromTRS(hand,grip,0,C.wheelTiltX+(this.leverTilt-C.wheelTiltX)*reach,
+        angle+(-.04-angle)*reach,1,1,1);
+      if (side > 0) {
+        // Open the fingers around the knuckle as the hand clears either grip.
+        const f = this.joints[FINGERS], yaw = .94*lift;
+        this.pivot[0] = .038*(1-Math.cos(yaw));
+        this.pivot[2] = -.038*Math.sin(yaw);
+        PV.M4.fromTRS(f,this.pivot,-yaw,0,0,1,1,1);
+        PV.M4.multiply(f,hand,f);
+      }
+      // Roll the shoulder forward slightly so the arm stays bent on a push.
+      const a = this.shoulder, b = this.wrist, e = this.elbow;
+      a[0] = C.driverX+side*.184; a[1] = .694; a[2] = .365-.028*reach;
+      for (let k=0;k<3;k++) b[k] = grip[k]+hand[k]*side*.038-hand[4+k]*.047+hand[8+k]*.071;
+
+      // Two-link inverse kinematics. Project an outward/down pole onto the
+      // plane normal to shoulder-wrist and solve the elbow circle analytically.
+      const dx = b[0]-a[0], dy = b[1]-a[1], dz = b[2]-a[2];
+      const d = Math.hypot(dx,dy,dz);
+      const along = Math.min(ARM_LENGTH,(d*d + ARM_LENGTH**2 - FOREARM_LENGTH**2)/(2*d));
+      const radius = Math.sqrt(Math.max(0,ARM_LENGTH**2-along**2));
+      const dot = (side*.50*dx - dy)/(d*d);
+      const px = side*.50-dx*dot, py = -1-dy*dot, pz = -dz*dot;
+      const bend = radius/Math.hypot(px,py,pz);
+      e[0] = a[0]+dx*along/d+px*bend;
+      e[1] = a[1]+dy*along/d+py*bend;
+      e[2] = a[2]+dz*along/d+pz*bend;
+      sleeve(this.joints[bone],a,e,ARM_LENGTH);
+      sleeve(this.joints[bone+1],e,b,FOREARM_LENGTH);
+    }
   }
 
   PV.CockpitV4 = class CockpitV4 {
@@ -1194,7 +1467,7 @@
       this.gl = gl;
       const st = buildStaticCockpitData();
       const sw = buildSteeringWheelData();
-      const ctrl = buildShifterAndHandbrakeData();
+      this.driver = new RallyDriver(gl,sw.solid);
 
       this.staticMesh = PV.createMesh(gl, st.staticGeo);
       this.consoleDecalsMesh = PV.createMesh(gl, st.consoleDecalsGeo);
@@ -1202,12 +1475,10 @@
       this.glassMesh = PV.createMesh(gl, st.glassGeo);
       this.windshield = st.windshield;
 
-      this.wheelSolidMesh = PV.createMesh(gl, sw.solidGeo);
       this.wheelDecalMesh = PV.createMesh(gl, sw.decalGeo);
       this.wheelOledMesh = PV.createMesh(gl, sw.oledGeo);
 
-      this.shifterMesh = PV.createMesh(gl, ctrl.shifterGeo);
-      this.handbrakeMesh = PV.createMesh(gl, ctrl.handbrakeGeo);
+      this.handbrakeMesh = PV.createMesh(gl, buildHandbrakeData());
 
       // Static high-res atlases
       this.wheelAtlasTex = makeTexFromCanvas(gl, buildWheelAtlasCanvas(), true);
@@ -1235,8 +1506,6 @@
       this._lastDrawTime = 0;
       this._lastDashTick = -1;
       this._dtReuse = PV.getDrivetrainTelemetry(null);
-      this._lastGear = this._dtReuse.gearLabel;
-      this._shiftPulse = 0.0;
       this._hbPull = 0.0;
 
       this._initShaders();
@@ -1258,14 +1527,21 @@
         out vec3 vNrm;
         out vec2 vUv;
         out float vMatId;
+        uniform mat4 uDriver[${HELMET+1}];
         void main() {
-          vec4 wp = uModel * vec4(aPos, 1.0);
-          vWorldPos = wp.xyz;
+          vec4 p = vec4(aPos,1.0);
+          vec3 n = aNrm;
+          if (aAttr.z < 0.0) {
+            mat4 joint = uDriver[int(-aAttr.z)-1];
+            p = joint * p;
+            n = mat3(joint) * n;
+          }
+          vWorldPos = (uModel * p).xyz;
           vLocalPos = aPos;
-          vNrm = normalize(mat3(uModel) * aNrm);
+          vNrm = normalize(mat3(uModel) * n);
           vUv = aUv;
           vMatId = aAttr.x;
-          gl_Position = uClipFromLocal * vec4(aPos, 1.0);
+          gl_Position = uClipFromLocal * p;
         }
       `, `#version 300 es
         precision highp float;
@@ -1283,8 +1559,7 @@
           vec3 V = normalize(uCamPos - vWorldPos);
           vec3 albedo = vec3(0.14, 0.16, 0.19);
           vec3 emissive = vec3(0.0);
-          // Write semantic alpha 0.82 for opaque cockpit parts so frame_post.js protects cockpit from
-          // world crease-ink & radial speed motion blur shimmer (glass mid==19/20 overrides outAlpha below).
+          // Opaque cockpit parts use the vehicle ID to keep them out of radial motion blur.
           float rough = 0.55, metal = 0.10, clearcoat = 0.08, outAlpha = 0.82;
 
           if (mid == 0) {
@@ -1358,6 +1633,32 @@
             albedo = mix(vec3(0.72, 0.82, 0.88), vec3(0.025, 0.03, 0.036), clamp(frit + topShade * 0.7, 0.0, 1.0));
             rough = 0.04; metal = 0.04; clearcoat = 0.98;
             outAlpha = clamp(0.035 + fresW * 0.13 + topShade * 0.36 + frit * 0.86, 0.03, 0.92);
+          } else if (mid == ${VISOR}) {
+            albedo = mix(vec3(.012,.031,.064),vec3(.085,.29,.43),smoothstep(-.2,.32,N.y));
+            rough = .17; metal = .55; clearcoat = .96;
+          } else if (mid == ${SHELL}) {
+            albedo = vec3(.89,.91,.93); rough = .32; clearcoat = .62;
+          } else {
+            // Matte fireproof fabric and padded suede. Grain stays in glove space.
+            albedo = mid == ${NAVY} ? vec3(.045,.086,.161) :
+                     mid == ${ORANGE} ? vec3(.99,.187,.025) :
+                     mid == ${IVORY} ? vec3(.86,.87,.82) : vec3(.027,.035,.049);
+            if (mid == ${GLOVE}) {
+              // Seamed suede, high-visibility piping and two woven chevrons.
+              float z = vLocalPos.z;
+              float seam = vUv.y - .24*vUv.x;
+              float panel = smoothstep(-.12,-.04,seam);
+              albedo = mix(vec3(.029,.039,.059),vec3(.055,.111,.205),panel);
+              float tip = 1.0-smoothstep(.014,.016,z+.009*vUv.x);
+              float piping = 1.0-smoothstep(.03,.10,abs(seam+.19));
+              albedo = mix(albedo,vec3(.97,.17,.022),max(tip,piping));
+              float mark = z+.023*abs(vUv.x-.04);
+              float stripe = min(abs(mark-.046),abs(mark-.057));
+              float logo = (1.0-smoothstep(.0026,.0041,stripe))*smoothstep(.54,.63,vUv.y);
+              albedo = mix(albedo,vec3(.92,.94,.96),logo);
+            }
+            albedo *= .91 + .15*pvNoise2((vLocalPos.xy + vLocalPos.z*.53)*245.0);
+            rough = .87; metal = 0.0; clearcoat = 0.0;
           }
 
           // Ambient-adaptive cabin interior fill (reacts naturally to daylight vs dark tunnels & night stages!)
@@ -1365,7 +1666,7 @@
           float ambLum = clamp(dot(uLightColor, vec3(0.30, 0.55, 0.15)), 0.35, 1.35);
           float cabinFill = 0.24 + 0.28 * max(N.y * 0.5 + 0.5, 0.0) + 0.18 * max(dot(N, V), 0.0);
           col += albedo * vec3(0.38, 0.44, 0.52) * cabinFill * mix(0.42, 1.05, clamp(ambLum, 0.0, 1.0));
-          col = vehicleLighting(col, vWorldPos, N, V, albedo, rough, metal, clearcoat, mid >= 19 ? 0.12 : 0.42);
+          col = vehicleLighting(col, vWorldPos, N, V, albedo, rough, metal, clearcoat, (mid == 19 || mid == 20) ? 0.12 : 0.42);
           col += emissive;
           fragColor = vec4(col, outAlpha);
         }
@@ -1517,6 +1818,23 @@
       this.gl.uniformMatrix4fv(uniforms.uModel, false, model);
     }
 
+    _drawDriver(car, inside) {
+      const gl = this.gl, driver = this.driver, mesh = driver.mesh;
+      driver.update(car);
+      gl.uniformMatrix4fv(this.solidProg.u['uDriver[0]'], false, driver.pose);
+      gl.bindVertexArray(mesh.vao);
+      gl.drawElements(gl.TRIANGLES, inside ? mesh.cockpitCount : mesh.count, mesh.indexType, 0);
+    }
+
+    drawExterior(renderer, car, time) {
+      const gl = this.gl, sp = this.solidProg;
+      gl.useProgram(sp.prog);
+      renderer.bindSharedPBRUniforms(sp.u,time);
+      PV.M4.multiply(this._rootMat,car.modelMat,car.driverMount);
+      this._bindModel(renderer,sp.u,this._rootMat);
+      this._drawDriver(car,false);
+    }
+
     draw(renderer, car, time, sectorCount) {
       const gl = this.gl;
       const dtInfo = PV.getDrivetrainTelemetry(car, this._dtReuse);
@@ -1525,8 +1843,6 @@
       const rpmNorm = dtInfo.rpmNorm;
       const dt = Math.max(0, time - this._lastDrawTime);
       this._lastDrawTime = time;
-      if (gear !== this._lastGear) { this._lastGear = gear; this._shiftPulse = 1.0; }
-      else this._shiftPulse *= Math.exp(-9.05 * dt);
       const hbTarget = (car.isBraking || Math.abs(car.driftAngle || 0) > 0.24) ? 0.28 : 0.0;
       this._hbPull += (hbTarget - this._hbPull) * (1 - Math.exp(-14.9 * dt));
 
@@ -1557,22 +1873,9 @@
       gl.bindVertexArray(this.staticMesh.vao);
       gl.drawElements(gl.TRIANGLES, this.staticMesh.count, this.staticMesh.indexType, 0);
 
-      // Animated APEX-R Steering Wheel (pivot at wheelCenter, tilted by wheelTiltX, rotated around Z with the front wheels)
-      const steerRad = -car.steeringWheel;
-      PV.M4.fromTRS(this._tmpA, C.wheelCenter, 0, C.wheelTiltX, 0, 1, 1, 1);
-      PV.M4.fromTRS(this._tmpB, [0, 0, 0], 0, 0, steerRad, 1, 1, 1);
-      PV.M4.multiply(this._subMat, this._tmpA, this._tmpB);
-      PV.M4.multiply(this._tmpA, this._rootMat, this._subMat);
-      this._bindModel(renderer, sp.u, this._tmpA);
-      gl.bindVertexArray(this.wheelSolidMesh.vao);
-      gl.drawElements(gl.TRIANGLES, this.wheelSolidMesh.count, this.wheelSolidMesh.indexType, 0);
-
-      // Animated Sequential Shifter Lever
-      PV.M4.fromTRS(this._subMat, [C.shifterPos[0], C.tunnelTopY + 0.032, C.shifterPos[2]], 0, 0.08 + this._shiftPulse * 0.14, -0.05, 1, 1, 1);
-      PV.M4.multiply(this._tmpB, this._rootMat, this._subMat);
-      this._bindModel(renderer, sp.u, this._tmpB);
-      gl.bindVertexArray(this.shifterMesh.vao);
-      gl.drawElements(gl.TRIANGLES, this.shifterMesh.count, this.shifterMesh.indexType, 0);
+      this._drawDriver(car,true);
+      // Decals and the live OLED share the exact wheel transform used by the rim.
+      PV.M4.multiply(this._tmpA, this._rootMat, this.driver.joints[WHEEL]);
 
       // Animated Hydraulic Handbrake Lever
       PV.M4.fromTRS(this._subMat, [C.handbrakePos[0], C.tunnelTopY + 0.054, C.handbrakePos[2] + 0.005], 0, 0.14 + this._hbPull, 0, 1, 1, 1);

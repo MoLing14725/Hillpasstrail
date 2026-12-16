@@ -34,10 +34,10 @@
       time: { morning: '清晨', noon: '白天', golden: '夕阳', dusk: '黄昏', bluehour: '夜间', dawn: '黎明' },
       weather: { overcast: '雨天', drizzle: '细雨', storm_break: '云隙光', goldmist: '金雾', clear: '晴朗', mist: '山雾', downpour: '暴雨', dusk: '阵雨', dawn: '薄雾' },
       qual: {
-        low:     { name: '流畅 LOW',    desc: '轻量阴影 • 优先帧率' },
-        med:     { name: '均衡 MED',    desc: '2x MSAA • 1.5K 阴影' },
+        low:     { name: '流畅 LOW',    desc: '256 阴影 • 优先帧率' },
+        med:     { name: '均衡 MED',    desc: '2x MSAA • 512 阴影' },
         high:    { name: '极致 ULTRA',  desc: '4x MSAA • 湿地反射' },
-        xultra: { name: '次世代 XULTRA', desc: '4K 阴影 • 全反射' },
+        xultra: { name: '次世代 XULTRA', desc: '1024 阴影 • 全反射' },
       },
       ui: {
         resume: '继续驾驶', resumeSub: '立即解除暂停返回山道赛段',
@@ -50,7 +50,7 @@
         audTitle: '空间声浪与英文领航路书',
         drvTitle: '驾驶、视角与 HUD',
         langTitle: '界面显示语言',
-        optDpr: '渲染倍率', optShadow: '阴影贴图精度', optSsr: '湿滑路面 SSR 反射', optKuw: '三渲二油画笔触',
+        optDpr: '渲染倍率', optShadow: '阴影贴图精度', optSsr: '湿滑路面 SSR 反射',
         optLens: '镜头雨滴与光学', optBloom: 'HDR 电影泛光',
         masterVol: '主音量', engineVol: '车辆音效', envVol: '环境风声与雨声', voiceVol: '英文领航音量',
         radioVol: '车载电台 BGM', optRadio: '车载电台电源',
@@ -61,7 +61,7 @@
         timing: { early: '提前', normal: '标准', late: '紧凑' },
         on: '开启', off: '关闭',
         footResume: '继续驾驶', footTabs: '切换分页', footMute: '静音', footView: '视角',
-        footStatus: 'WEBGL2 三渲二×写实拉力引擎 // V7',
+        footStatus: 'WEBGL2 拉力引擎 // V7',
         space: { outdoor: '户外山谷', bridge: '跨谷大桥', tunnel: '山体隧道' },
         mic: { chase: '车外麦克风', cockpit: '车内驾驶舱' },
         surf: { gravel: '碎石路', snow: '高海拔雪坡', bridge: '桥面伸缩缝', tunnel: '隧道沥青', mud: '涉水泥浆' },
@@ -106,10 +106,10 @@
       time: { morning: 'MORNING', noon: 'DAYTIME', golden: 'GOLDEN', dusk: 'DUSK', bluehour: 'NIGHT', dawn: 'DAWN' },
       weather: { overcast: 'RAIN', drizzle: 'DRIZZLE', storm_break: 'GODRAY', goldmist: 'GOLDMIST', clear: 'CLEAR', mist: 'MIST', downpour: 'STORM', dusk: 'SHOWERS', dawn: 'HAZE' },
       qual: {
-        low:     { name: 'LOW',    desc: 'Light shadows • High FPS' },
-        med:     { name: 'MED',    desc: '2x MSAA • 1.5K shadows' },
+        low:     { name: 'LOW',    desc: '256px shadows • High FPS' },
+        med:     { name: 'MED',    desc: '2x MSAA • 512px shadows' },
         high:    { name: 'ULTRA',  desc: '4x MSAA • Wet SSR' },
-        xultra: { name: 'XULTRA', desc: '4K shadows • Full SSR' },
+        xultra: { name: 'XULTRA', desc: '1024px shadows • Full SSR' },
       },
       ui: {
         resume: 'RESUME DRIVE', resumeSub: 'Return immediately to the rally stage',
@@ -122,7 +122,7 @@
         audTitle: 'SPATIAL AUDIO & CO-DRIVER',
         drvTitle: 'DRIVING, CAMERA & HUD',
         langTitle: 'INTERFACE LANGUAGE',
-        optDpr: 'RENDER SCALE', optShadow: 'SHADOW MAP', optSsr: 'WET SSR REFLECTION', optKuw: 'PAINTERLY KUWAHARA',
+        optDpr: 'RENDER SCALE', optShadow: 'SHADOW MAP', optSsr: 'WET SSR REFLECTION',
         optLens: 'LENS OPTICS', optBloom: 'HDR BLOOM',
         masterVol: 'MASTER VOLUME', engineVol: 'VEHICLE SOUNDS', envVol: 'ENVIRONMENT & NATURE', voiceVol: 'CO-DRIVER (EN)',
         radioVol: 'CAR RADIO BGM', optRadio: 'FM RADIO POWER',
@@ -133,7 +133,7 @@
         timing: { early: 'EARLY', normal: 'NORMAL', late: 'LATE' },
         on: 'ON', off: 'OFF',
         footResume: 'RESUME', footTabs: 'TABS', footMute: 'MUTE', footView: 'CAMERA',
-        footStatus: 'WEBGL2 CEL×REALISTIC RALLY ENGINE // V7',
+        footStatus: 'WEBGL2 RALLY ENGINE // V7',
         space: { outdoor: 'OUTDOOR VALLEY', bridge: 'GORGE BRIDGE', tunnel: 'MOUNTAIN TUNNEL' },
         mic: { chase: 'EXTERIOR CHASE', cockpit: 'INTERIOR CABIN' },
         surf: { gravel: 'GRAVEL', snow: 'ALPINE SNOW', bridge: 'BRIDGE JOINTS', tunnel: 'TUNNEL ASPHALT', mud: 'WATER SPLASH' },
@@ -166,10 +166,10 @@
       time: { morning: '朝', noon: '昼', golden: '夕暮れ', dusk: '黄昏', bluehour: '夜間', dawn: '夜明け' },
       weather: { overcast: '雨', drizzle: '小雨', storm_break: '薄明光線', goldmist: '金霧', clear: '快晴', mist: '霧', downpour: '豪雨', dusk: 'にわか雨', dawn: '薄霧' },
       qual: {
-        low:     { name: '軽量 LOW',    desc: '軽量シャドウ・速度優先' },
-        med:     { name: '標準 MED',    desc: '2x MSAA • 1.5K影' },
+        low:     { name: '軽量 LOW',    desc: '256px影・速度優先' },
+        med:     { name: '標準 MED',    desc: '2x MSAA • 512px影' },
         high:    { name: '最高 ULTRA',  desc: '4x MSAA • 濡れSSR' },
-        xultra: { name: '次世代 XULTRA', desc: '4K影 • フルSSR' },
+        xultra: { name: '次世代 XULTRA', desc: '1024px影 • フルSSR' },
       },
       ui: {
         resume: 'ドライブ再開', resumeSub: 'すぐにラリーステージへ戻る',
@@ -182,7 +182,7 @@
         audTitle: '空間音響＆英語コドライバー',
         drvTitle: '運転・視点・HUD',
         langTitle: 'インターフェース言語',
-        optDpr: '解像度倍率', optShadow: 'シャドウ解像度', optSsr: '濡れ路面 SSR 反射', optKuw: '絵画調クワハラ処理',
+        optDpr: '解像度倍率', optShadow: 'シャドウ解像度', optSsr: '濡れ路面 SSR 反射',
         optLens: 'レンズ光学・水滴', optBloom: 'HDR ブルーム',
         masterVol: 'マスター音量', engineVol: '車両サウンド', envVol: '環境・自然音', voiceVol: 'コドライバー(EN)',
         radioVol: 'カーラジオ BGM', optRadio: 'FM ラジオ電源',
@@ -193,7 +193,7 @@
         timing: { early: '早め', normal: '標準', late: '直前' },
         on: 'オン', off: 'オフ',
         footResume: '再開', footTabs: 'タブ切替', footMute: 'ミュート', footView: '視点',
-        footStatus: 'WEBGL2 トゥーン×リアル ラリーエンジン // V7',
+        footStatus: 'WEBGL2 ラリーエンジン // V7',
         space: { outdoor: '屋外山岳', bridge: '渓谷橋梁', tunnel: '山岳トンネル' },
         mic: { chase: '車外マイク', cockpit: '車内コックピット' },
         surf: { gravel: 'グラベル', snow: '雪道・氷雪', bridge: '橋梁ジョイント', tunnel: 'トンネル舗装', mud: '水たまり飛沫' },
@@ -2672,11 +2672,7 @@
 
       function syncSettingsUI() {
         const d = T(), u = d.ui;
-        const g = renderer.getEffectiveGraphics ? renderer.getEffectiveGraphics() : {
-          dpr: renderer.quality.dpr, shadowSize: renderer.quality.shadowSize,
-          ssr: renderer.quality.ssr, lensQuality: renderer.quality.lensQuality || 2,
-          kuwahara: renderer.quality.kuwahara, bloom: renderer.quality.bloom,
-        };
+        const g = renderer.getEffectiveGraphics();
 
         setTxt('fhQualPill', renderer.quality.label);
         setTxt('fhLangPill', d.langName);
@@ -2700,7 +2696,7 @@
           b.classList.toggle('on', Number(b.dataset.shadow) === g.shadowSize);
         });
         document.querySelectorAll('#optLensSeg .mg-seg-btn').forEach((b) => {
-          b.classList.toggle('on', Number(b.dataset.lens) === Math.round(g.lensQuality));
+          b.classList.toggle('on', Number(b.dataset.lens) === g.lensQuality);
         });
         const setToggle = (id, on) => {
           const el = document.getElementById(id);
@@ -2709,7 +2705,6 @@
           setTxt(el, on ? u.on : u.off);
         };
         setToggle('optSsr', g.ssr);
-        setToggle('optKuw', g.kuwahara);
         setToggle('optBloom', g.bloom);
         setToggle('fhAudioToggle', !audio.muted);
         setToggle('fhSpatialToggle', audio.spatialEnabled);
@@ -2810,7 +2805,7 @@
         setTxt('fhLangTitle', u.langTitle);
 
         setTxt('lblOptDpr', u.optDpr); setTxt('lblOptShadow', u.optShadow);
-        setTxt('lblOptSsr', u.optSsr); setTxt('lblOptKuw', u.optKuw);
+        setTxt('lblOptSsr', u.optSsr);
         setTxt('lblOptLens', u.optLens); setTxt('lblOptBloom', u.optBloom);
         setTxt('fhLblMasterVol', u.masterVol); setTxt('fhLblEngineVol', u.engineVol);
         setTxt('fhLblEnvVol', u.envVol); setTxt('fhLblVoiceVol', u.voiceVol);
@@ -3072,7 +3067,6 @@
         });
       };
       wireGfxToggle('optSsr', 'ssr');
-      wireGfxToggle('optKuw', 'kuwahara');
       wireGfxToggle('optBloom', 'bloom');
 
       // Audio & Co-Driver Controls
@@ -3909,7 +3903,7 @@
             pitchDeg: Number(((car.pitch || 0) * 180 / Math.PI).toFixed(2)),
             bankDeg: Number(((car.bank || 0) * 180 / Math.PI).toFixed(2)),
             quality: renderer.qualityKey,
-            graphics: renderer.getEffectiveGraphics ? renderer.getEffectiveGraphics() : {},
+            graphics: renderer.getEffectiveGraphics(),
             language: currentLang,
             settingsOpen,
             showroom: !!car.showroom, automatic: !!car.autoDemo, model: car.modelId,
@@ -4100,7 +4094,6 @@
         },
         setQuality(q) { applyQuality(q); renderFrame(); return renderer.qualityKey; },
         setWeather(w) { const k = PV.applyWeather(w); updateHUD(); renderFrame(); return k; },
-        setKuwahara(on) { renderer.setCustomOption('kuwahara', !!on); syncSettingsUI(); renderFrame(); return renderer.getEffectiveGraphics().kuwahara; },
         setRain(density, opacity) {
           if (typeof density === 'number') PV.LIGHT.rainDensity = Math.max(0, Math.min(2, density));
           if (typeof opacity === 'number') PV.LIGHT.rainOpacity = Math.max(0, Math.min(2, opacity));

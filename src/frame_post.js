@@ -5,6 +5,7 @@
 
   const PV = (global.PV = global.PV || {});
   const M4 = PV.M4;
+  const SHADOW_SIZES = [256, 512, 1024];
 
   PV.FramePostRenderer = class FramePostRenderer {
     constructor(canvas) {
@@ -18,13 +19,10 @@
       this.extFloat = gl.getExtension('EXT_color_buffer_float');
       this.extHalfFloat = gl.getExtension('EXT_color_buffer_half_float');
       this.maxSamples = gl.getParameter(gl.MAX_SAMPLES) || 0;
-      // Avoid allocating a 4K shadow map and 4x MSAA on touch-first devices.
+      // Use the lightweight preset on touch-first devices.
       this.defaultQuality = global.matchMedia?.('(pointer: coarse)').matches ? 'low' : 'xultra';
-      this.kuwaharaOverride = null;
       this.dprOverride = null;
-      this.shadowOverride = null;
       this.ssrOverride = null;
-      this.lensOverride = null;
       this.bloomOverride = null;
       this.width = 1280; this.height = 720;
 
@@ -192,7 +190,6 @@
         uniform vec2 uTexel;
         uniform float uExposure;
         uniform float uBloomStrength;
-        uniform float uKuwaharaOn;
         uniform float uSpeedNorm;
         uniform float uSplashDrop;
         uniform float uTime;
@@ -298,17 +295,27 @@
               glassAspect = aspect * (1.08 + (rakeZ - 1.0) * 0.48);
             }
             vec4 sA = evalLensLayer(glassUv, vec2(7.0, 4.4), t * 0.42, glassAspect, 11.0, 0.48, 0.068, 0.205, 0.95, 0.20);
+            vec4 d1 = evalLensLayer(glassUv, vec2(12.2, 7.6), t, glassAspect, 37.0, 0.40, 0.056, 0.158, 0.34, 1.0);
+            if (uLensQuality < 1.5) {
+              smudge = sA;
+              crispDrop = d1;
+              return;
+            }
             vec4 sB = evalLensLayer(glassUv, vec2(14.5, 8.8), t * 0.36, glassAspect, 29.0, 0.48, 0.038, 0.125, 0.76, 0.28);
             smudge = (sA.x >= sB.x) ? vec4(sA.xyz, max(sA.w, sB.w * 0.85)) : vec4(sB.xyz, max(sA.w * 0.90, sB.w));
-            vec4 d1 = evalLensLayer(glassUv, vec2(12.2, 7.6), t, glassAspect, 37.0, 0.40, 0.056, 0.158, 0.34, 1.0);
             vec4 d2 = evalLensLayer(glassUv, vec2(21.5, 13.0), t, glassAspect, 73.0, 0.44, 0.032, 0.096, 0.22, 1.0);
             crispDrop = (d1.x >= d2.x) ? vec4(d1.xyz, max(d1.w, d2.w * 0.72)) : vec4(d2.xyz, max(d1.w * 0.88, d2.w));
           } else {
             // Enlarged dramatic wet lens raindrops, organic dirty-lens smudges & warm sun-glint bokeh!
             vec4 sA = evalLensLayer(uv, vec2(5.8, 3.5), t * 0.48, aspect, 11.0, 0.44, 0.078, 0.235, 0.98, 0.18);
+            vec4 d1 = evalLensLayer(uv, vec2(11.2, 6.6), t, aspect, 37.0, 0.45, 0.054, 0.152, 0.32, 1.0);
+            if (uLensQuality < 1.5) {
+              smudge = sA;
+              crispDrop = d1;
+              return;
+            }
             vec4 sB = evalLensLayer(uv, vec2(12.6, 7.6), t * 0.40, aspect, 29.0, 0.46, 0.044, 0.142, 0.78, 0.26);
             smudge = (sA.x >= sB.x) ? vec4(sA.xyz, max(sA.w, sB.w * 0.88)) : vec4(sB.xyz, max(sA.w * 0.92, sB.w));
-            vec4 d1 = evalLensLayer(uv, vec2(11.2, 6.6), t, aspect, 37.0, 0.45, 0.054, 0.152, 0.32, 1.0);
             vec4 d2 = evalLensLayer(uv, vec2(19.2, 11.4), t, aspect, 73.0, 0.49, 0.032, 0.095, 0.20, 1.0);
             crispDrop = (d1.x >= d2.x) ? vec4(d1.xyz, max(d1.w, d2.w * 0.74)) : vec4(d2.xyz, max(d1.w * 0.88, d2.w));
           }
@@ -334,79 +341,6 @@
           return clamp((c + (n + s + e + w) * amp) / (1.0 + 4.0 * amp), 0.0, 8.0);
         }
 
-        vec3 evalSoftKuwahara(vec2 uv, int rad) {
-          vec3 m0=vec3(0.0), m1=vec3(0.0), m2=vec3(0.0), m3=vec3(0.0);
-          vec3 s0=vec3(0.0), s1=vec3(0.0), s2=vec3(0.0), s3=vec3(0.0);
-          float cnt = float((rad + 1) * (rad + 1));
-          for (int j = -2; j <= 2; j++) {
-            if (abs(j) > rad) continue;
-            for (int i = -2; i <= 2; i++) {
-              if (abs(i) > rad) continue;
-              vec3 c = texture(uScene, uv + vec2(float(i), float(j)) * uTexel).rgb;
-              vec3 cc = c / (1.0 + c);
-              vec3 cc2 = cc * cc;
-              if (i <= 0 && j <= 0) { m0 += cc; s0 += cc2; }
-              if (i >= 0 && j <= 0) { m1 += cc; s1 += cc2; }
-              if (i <= 0 && j >= 0) { m2 += cc; s2 += cc2; }
-              if (i >= 0 && j >= 0) { m3 += cc; s3 += cc2; }
-            }
-          }
-          m0/=cnt; s0=abs(s0/cnt-m0*m0); m1/=cnt; s1=abs(s1/cnt-m1*m1);
-          m2/=cnt; s2=abs(s2/cnt-m2*m2); m3/=cnt; s3=abs(s3/cnt-m3*m3);
-          float v0=dot(s0,vec3(0.299,0.587,0.114)), v1=dot(s1,vec3(0.299,0.587,0.114));
-          float v2=dot(s2,vec3(0.299,0.587,0.114)), v3=dot(s3,vec3(0.299,0.587,0.114));
-          float sh = 46.0;
-          float w0=exp(-v0*sh), w1=exp(-v1*sh), w2=exp(-v2*sh), w3=exp(-v3*sh);
-          vec3 avg = (m0*w0 + m1*w1 + m2*w2 + m3*w3) / max(w0+w1+w2+w3, 1e-4);
-          return avg / max(1.0 - avg, vec3(0.05));
-        }
-
-        // Scene-Wide Cel-Shading Stylized Ink Outlines (三渲二描边: bold hero car + crisp readable architecture, bridges, tunnels & vegetation)
-        vec2 inkAt(vec2 uv, float centerA, float centerZ, vec3 centerRgb) {
-          bool isCar = (centerA > 0.72 && centerA < 0.92);
-          float carEdge = 0.0;
-          float worldEdge = 0.0;
-          float cLum = dot(centerRgb, vec3(0.299, 0.587, 0.114));
-          vec2 offs[4] = vec2[4](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0));
-          float zMaxDiff = 0.0;
-          float lumDiff = 0.0;
-          float nPuddleMax = 0.0;
-          for (int k = 0; k < 4; k++) {
-            vec2 nuv = uv + offs[k] * uTexel * (isCar ? 1.85 : 1.55);
-            // Read discrete IDs. Linear filtering between gravel and a puddle
-            // otherwise produces the exact alpha range reserved for the car.
-            ivec2 size = textureSize(uScene, 0);
-            vec4 ns = texelFetch(uScene, clamp(ivec2(nuv * vec2(size)), ivec2(0), size - 1), 0);
-            float na = ns.a;
-            if (na > 0.615 && na < 0.715) nPuddleMax = 1.0;
-            float nz = linearDepth(texture(uDepth, nuv).r);
-            bool nCar = (na > 0.72 && na < 0.92);
-            if (isCar != nCar) {
-              float dz = abs(centerZ - nz) / max(min(centerZ, nz), 1.0);
-              if (min(centerZ, nz) < 30.0) carEdge = max(carEdge, smoothstep(0.012, 0.048, dz));
-            } else if (isCar && nCar) {
-              float dz = abs(centerZ - nz) / max(centerZ, 1.0);
-              carEdge = max(carEdge, smoothstep(0.028, 0.080, dz) * 0.82);
-              float nLum = dot(ns.rgb, vec3(0.299, 0.587, 0.114));
-              carEdge = max(carEdge, smoothstep(0.13, 0.32, abs(cLum - nLum)) * 0.48);
-            } else {
-              float dz = abs(centerZ - nz) / max(min(centerZ, nz), 1.0);
-              zMaxDiff = max(zMaxDiff, dz);
-              float nLum = dot(ns.rgb, vec3(0.299, 0.587, 0.114));
-              lumDiff = max(lumDiff, abs(cLum - nLum));
-            }
-          }
-          // Distance-faded architectural/vegetation/prop cel outline (readable on chalets, bridges, tunnels, rocks & foliage)
-          float distFade = 1.0 - smoothstep(14.0, 88.0, centerZ);
-          float isPuddle = (centerA > 0.615 && centerA < 0.715) ? 1.0 : 0.0;
-          float nearPuddle = max(isPuddle, nPuddleMax);
-          float depthInk = smoothstep(0.052, 0.15, zMaxDiff) * distFade * (1.0 - nearPuddle * 0.96);
-          // Subtle structural crease ink on near architecture/bridges/tunnels (gated by depth so sky/fog stays untouched)
-          float creaseInk = smoothstep(0.20, 0.44, lumDiff) * (1.0 - smoothstep(8.0, 42.0, centerZ)) * 0.48 * (1.0 - nearPuddle) * smoothstep(0.012,0.035,zMaxDiff);
-          worldEdge = max(depthInk * 0.84, creaseInk);
-          return vec2(carEdge, worldEdge);
-        }
-
         void main() {
           vec4 centerS = texture(uScene, vUv);
           if (any(isnan(centerS.rgb)) || any(isinf(centerS.rgb))) centerS.rgb = vec3(0.0);
@@ -415,12 +349,6 @@
           bool isSkyOrMtn = (centerS.a < 0.60) || (depthRaw >= 0.9992);
 
           vec3 col = isSkyOrMtn ? centerS.rgb : evalCAS(vUv, centerS.rgb, smoothstep(55.0, 14.0, linZ) * 0.85);
-
-          if (uKuwaharaOn > 0.5 && !isSkyOrMtn && linZ > 28.0 && linZ < 150.0) {
-            int rad = (linZ < 110.0) ? 2 : 1;
-            float midBlend = smoothstep(28.0, 46.0, linZ) * smoothstep(150.0, 110.0, linZ) * 0.34;
-            col = mix(col, evalSoftKuwahara(vUv, rad), midBlend);
-          }
 
           // High-Precision Screen-Space Puddle Reflections (SSR) — optimized 32-step + 4-step binary refinement (0 visual loss, 20% faster!)
           if (uSsrOn > 0.5 && centerS.a > 0.622 && centerS.a < 0.715 && linZ < 78.0) {
@@ -505,15 +433,6 @@
               wTot += w;
             }
             col = acc / max(wTot, 0.01);
-          }
-
-          // The brush toggle owns the whole ink pass, including close detail.
-          vec2 ink = uKuwaharaOn > 0.5 ? inkAt(vUv, centerS.a, linZ, centerS.rgb) : vec2(0.0);
-          if (ink.x > 0.01 || ink.y > 0.01) {
-            float sprayClean = 1.0 - smoothstep(0.48, 0.84, dot(centerS.rgb, vec3(0.333))) * step(vUv.y, 0.38);
-            float inkStrength = max(ink.x * 0.88, ink.y * 0.80) * sprayClean;
-            vec3 inkCol = vec3(0.035, 0.045, 0.062);
-            col = mix(col, inkCol, clamp(inkStrength, 0.0, 0.88));
           }
 
           if (uBloomStrength > 0.001) {
@@ -706,11 +625,9 @@
       this.qualityKey = PV.QUALITY_PRESETS[key] ? key : 'high';
       this.quality = PV.QUALITY_PRESETS[this.qualityKey];
       this.dprOverride = null;
-      this.shadowOverride = null;
       this.ssrOverride = null;
-      this.lensOverride = null;
-      this.kuwaharaOverride = null;
       this.bloomOverride = null;
+      this.lensQuality = this.quality.lensQuality;
       this._buildShadowFBO(this.quality.shadowSize);
       this.resize(this.canvas.clientWidth || 1280, this.canvas.clientHeight || 720);
     }
@@ -721,15 +638,13 @@
         this.dprOverride = val == null || !Number.isFinite(scale) ? null : Math.max(0.5, Math.min(1.5, scale));
         this.resize(this.canvas.clientWidth || 1280, this.canvas.clientHeight || 720);
       } else if (key === 'shadowSize') {
-        const sz = (val === null || val === undefined) ? null : Math.max(512, Math.min(4096, Number(val) || 2048));
-        this.shadowOverride = sz;
-        this._buildShadowFBO(sz || this.quality.shadowSize);
+        this._buildShadowFBO(val ?? this.quality.shadowSize);
       } else if (key === 'ssr') {
         this.ssrOverride = (val === null || val === undefined) ? null : !!val;
       } else if (key === 'lensQuality') {
-        this.lensOverride = (val === null || val === undefined) ? null : Math.max(0, Math.min(3, Number(val) || 0));
-      } else if (key === 'kuwahara') {
-        this.kuwaharaOverride = (val === null || val === undefined) ? null : !!val;
+        const level = Number(val);
+        this.lensQuality = val == null || !Number.isFinite(level)
+          ? this.quality.lensQuality : Math.max(0, Math.min(2, Math.round(level)));
       } else if (key === 'bloom') {
         this.bloomOverride = (val === null || val === undefined) ? null : !!val;
       }
@@ -739,17 +654,20 @@
       return {
         qualityKey: this.qualityKey,
         dpr: this.dprOverride !== null ? this.dprOverride : this.quality.dpr,
-        shadowSize: this.shadowOverride !== null ? this.shadowOverride : this.quality.shadowSize,
+        shadowSize: this.shadowSize,
         ssr: this.ssrOverride !== null ? this.ssrOverride : !!this.quality.ssr,
-        lensQuality: this.lensOverride !== null ? this.lensOverride : (this.quality.lensQuality || 2.0),
-        kuwahara: this.kuwaharaOverride !== null ? this.kuwaharaOverride : !!this.quality.kuwahara,
+        lensQuality: this.lensQuality,
         bloom: this.bloomOverride !== null ? this.bloomOverride : !!this.quality.bloom,
         width: this.width,
         height: this.height,
       };
     }
 
-    _buildShadowFBO(size) {
+    _buildShadowFBO(requested) {
+      // Normalize at allocation so custom values and presets use the same sizes.
+      const target = Number.isFinite(Number(requested)) ? Number(requested) : this.quality.shadowSize;
+      const size = SHADOW_SIZES.reduce((best, next) =>
+        Math.abs(next - target) < Math.abs(best - target) ? next : best);
       const gl = this.gl;
       if (this.shadowFBO && this.shadowSize === size) return;
       if (this.shadowFBO) { gl.deleteFramebuffer(this.shadowFBO); gl.deleteTexture(this.shadowTex); }
@@ -990,8 +908,6 @@
       gl.uniform2f(cp.u.uTexel, 1.0 / this.width, 1.0 / this.height);
       gl.uniform1f(cp.u.uExposure, PV.LIGHT.exposure);
       gl.uniform1f(cp.u.uBloomStrength, bloomStr);
-      const useKuw = this.kuwaharaOverride !== null ? this.kuwaharaOverride : this.quality.kuwahara;
-      gl.uniform1f(cp.u.uKuwaharaOn, useKuw ? 1.0 : 0.0);
       gl.uniform1f(cp.u.uSpeedNorm, speedNorm);
       gl.uniform1f(cp.u.uSplashDrop, splashDrop);
       gl.uniform1f(cp.u.uTime, time);
@@ -1012,8 +928,7 @@
       const useSsr = this.ssrOverride !== null ? this.ssrOverride : this.quality.ssr;
       if (cp.u.uSsrOn) gl.uniform1f(cp.u.uSsrOn, useSsr ? 1.0 : 0.0);
       if (cp.u.uTunnelFactor) gl.uniform1f(cp.u.uTunnelFactor, tunnelFactor || 0.0);
-      const effLens = this.lensOverride !== null ? this.lensOverride : (this.quality.lensQuality || 2.0);
-      if (cp.u.uLensQuality) gl.uniform1f(cp.u.uLensQuality, effLens);
+      if (cp.u.uLensQuality) gl.uniform1f(cp.u.uLensQuality, this.lensQuality);
       if (cp.u.uWetness) gl.uniform1f(cp.u.uWetness, PV.LIGHT.wetness !== undefined ? PV.LIGHT.wetness : 0.88);
       if (cp.u.uRainLevel) gl.uniform1f(cp.u.uRainLevel, PV.LIGHT.rainDensity !== undefined ? PV.LIGHT.rainDensity : 0.65);
       if (cp.u.uPauseBlur) gl.uniform1f(cp.u.uPauseBlur, pauseBlur || 0.0);
